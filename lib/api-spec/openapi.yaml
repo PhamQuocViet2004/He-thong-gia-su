@@ -1,22 +1,47 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Tutor Platform API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Authentication
+  - name: users
+    description: User management
+  - name: posts
+    description: Tutor/student posts and listings
+  - name: subjects
+    description: Subjects
+  - name: matches
+    description: Teacher-student matching
+  - name: classes
+    description: Class sessions
+  - name: messages
+    description: Chat messages
+  - name: channels
+    description: Chat channels
+  - name: documents
+    description: Documents and files
+  - name: assignments
+    description: Assignments and homework
+  - name: schedule
+    description: Schedule and calendar
+  - name: notifications
+    description: Notifications
+  - name: dashboard
+    description: Dashboard data
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +49,601 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "200":
+          description: Registration successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current user
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Logout
+      responses:
+        "200":
+          description: Logged out
+
+  /users:
+    get:
+      operationId: listUsers
+      tags: [users]
+      summary: List users
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+
+  /users/{id}:
+    get:
+      operationId: getUser
+      tags: [users]
+      summary: Get user by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+    patch:
+      operationId: updateUser
+      tags: [users]
+      summary: Update user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /subjects:
+    get:
+      operationId: listSubjects
+      tags: [subjects]
+      summary: List all subjects
+      responses:
+        "200":
+          description: Subjects list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Subject"
+    post:
+      operationId: createSubject
+      tags: [subjects]
+      summary: Create subject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubjectRequest"
+      responses:
+        "201":
+          description: Created subject
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subject"
+
+  /posts:
+    get:
+      operationId: listPosts
+      tags: [posts]
+      summary: List posts
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [teach, learn]
+        - name: subjectId
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Posts list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Post"
+    post:
+      operationId: createPost
+      tags: [posts]
+      summary: Create a post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePostRequest"
+      responses:
+        "201":
+          description: Created post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Post"
+
+  /posts/{id}:
+    get:
+      operationId: getPost
+      tags: [posts]
+      summary: Get post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Post"
+    delete:
+      operationId: deletePost
+      tags: [posts]
+      summary: Delete post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /matches:
+    get:
+      operationId: listMatches
+      tags: [matches]
+      summary: List matches for current user
+      responses:
+        "200":
+          description: Matches list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Match"
+    post:
+      operationId: createMatch
+      tags: [matches]
+      summary: Request a match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMatchRequest"
+      responses:
+        "201":
+          description: Created match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Match"
+
+  /matches/{id}:
+    patch:
+      operationId: updateMatch
+      tags: [matches]
+      summary: Accept or decline match
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMatchRequest"
+      responses:
+        "200":
+          description: Updated match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Match"
+
+  /channels:
+    get:
+      operationId: listChannels
+      tags: [channels]
+      summary: List channels for current user
+      responses:
+        "200":
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Channel"
+    post:
+      operationId: createChannel
+      tags: [channels]
+      summary: Create a channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateChannelRequest"
+      responses:
+        "201":
+          description: Created channel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Channel"
+
+  /channels/{id}/messages:
+    get:
+      operationId: listMessages
+      tags: [messages]
+      summary: Get messages in a channel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Message"
+    post:
+      operationId: sendMessage
+      tags: [messages]
+      summary: Send a message
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "201":
+          description: Sent message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+
+  /classes:
+    get:
+      operationId: listClasses
+      tags: [classes]
+      summary: List classes for current user
+      responses:
+        "200":
+          description: Classes list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Class"
+    post:
+      operationId: createClass
+      tags: [classes]
+      summary: Create a class
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClassRequest"
+      responses:
+        "201":
+          description: Created class
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Class"
+
+  /classes/{id}:
+    get:
+      operationId: getClass
+      tags: [classes]
+      summary: Get class
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Class
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Class"
+
+  /classes/{id}/assignments:
+    get:
+      operationId: listAssignments
+      tags: [assignments]
+      summary: List assignments for a class
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Assignments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Assignment"
+    post:
+      operationId: createAssignment
+      tags: [assignments]
+      summary: Create assignment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAssignmentRequest"
+      responses:
+        "201":
+          description: Created assignment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+
+  /documents:
+    get:
+      operationId: listDocuments
+      tags: [documents]
+      summary: List documents
+      parameters:
+        - name: classId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Documents
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Document"
+    post:
+      operationId: createDocument
+      tags: [documents]
+      summary: Upload/create document
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDocumentRequest"
+      responses:
+        "201":
+          description: Created document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+
+  /schedule:
+    get:
+      operationId: getSchedule
+      tags: [schedule]
+      summary: Get schedule for current user
+      parameters:
+        - name: week
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Schedule
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScheduleItem"
+
+  /notifications:
+    get:
+      operationId: listNotifications
+      tags: [notifications]
+      summary: List notifications
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Notification"
+
+  /notifications/{id}/read:
+    patch:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark notification as read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Updated
+
+  /dashboard/stats:
+    get:
+      operationId: getDashboardStats
+      tags: [dashboard]
+      summary: Get dashboard statistics
+      responses:
+        "200":
+          description: Dashboard stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardStats"
+
+  /dashboard/recent-activity:
+    get:
+      operationId: getRecentActivity
+      tags: [dashboard]
+      summary: Get recent activity feed
+      responses:
+        "200":
+          description: Activity feed
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActivityItem"
+
+  /dashboard/upcoming-classes:
+    get:
+      operationId: getUpcomingClasses
+      tags: [dashboard]
+      summary: Get upcoming classes
+      responses:
+        "200":
+          description: Upcoming classes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Class"
+
 components:
   schemas:
     HealthStatus:
@@ -31,6 +651,533 @@ components:
       properties:
         status:
           type: string
-      required:
-        - status
+      required: [status]
 
+    LoginRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+      required: [username, password]
+
+    RegisterRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+        fullName:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [student, teacher, admin]
+        grade:
+          type: string
+        subjects:
+          type: array
+          items:
+            type: string
+        bio:
+          type: string
+        phone:
+          type: string
+      required: [username, password, fullName, email, role]
+
+    AuthResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        token:
+          type: string
+      required: [user, token]
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        fullName:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [student, teacher, admin]
+        grade:
+          type: string
+        subjects:
+          type: array
+          items:
+            type: string
+        bio:
+          type: string
+        phone:
+          type: string
+        avatarUrl:
+          type: string
+        rating:
+          type: number
+        totalClasses:
+          type: integer
+        isOnline:
+          type: boolean
+        createdAt:
+          type: string
+      required: [id, username, fullName, email, role, createdAt]
+
+    UpdateUserRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+        email:
+          type: string
+        grade:
+          type: string
+        subjects:
+          type: array
+          items:
+            type: string
+        bio:
+          type: string
+        phone:
+          type: string
+
+    Subject:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        icon:
+          type: string
+        color:
+          type: string
+        description:
+          type: string
+      required: [id, name]
+
+    CreateSubjectRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        icon:
+          type: string
+        color:
+          type: string
+        description:
+          type: string
+      required: [name]
+
+    Post:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum: [teach, learn]
+        title:
+          type: string
+        description:
+          type: string
+        subjectId:
+          type: integer
+        subject:
+          $ref: "#/components/schemas/Subject"
+        userId:
+          type: integer
+        user:
+          $ref: "#/components/schemas/User"
+        availableTimes:
+          type: array
+          items:
+            type: string
+        pricePerHour:
+          type: number
+        grade:
+          type: string
+        status:
+          type: string
+          enum: [active, closed, matched]
+        location:
+          type: string
+        createdAt:
+          type: string
+      required: [id, type, title, subjectId, userId, status, createdAt]
+
+    CreatePostRequest:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [teach, learn]
+        title:
+          type: string
+        description:
+          type: string
+        subjectId:
+          type: integer
+        availableTimes:
+          type: array
+          items:
+            type: string
+        pricePerHour:
+          type: number
+        grade:
+          type: string
+        location:
+          type: string
+      required: [type, title, subjectId]
+
+    Match:
+      type: object
+      properties:
+        id:
+          type: integer
+        teacherId:
+          type: integer
+        teacher:
+          $ref: "#/components/schemas/User"
+        studentId:
+          type: integer
+        student:
+          $ref: "#/components/schemas/User"
+        subjectId:
+          type: integer
+        subject:
+          $ref: "#/components/schemas/Subject"
+        postId:
+          type: integer
+        status:
+          type: string
+          enum: [pending, accepted, declined]
+        message:
+          type: string
+        createdAt:
+          type: string
+      required: [id, teacherId, studentId, subjectId, status, createdAt]
+
+    CreateMatchRequest:
+      type: object
+      properties:
+        postId:
+          type: integer
+        message:
+          type: string
+      required: [postId]
+
+    UpdateMatchRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [accepted, declined]
+      required: [status]
+
+    Channel:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+          enum: [direct, group, class]
+        participants:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        lastMessage:
+          $ref: "#/components/schemas/Message"
+        unreadCount:
+          type: integer
+        classId:
+          type: integer
+        createdAt:
+          type: string
+      required: [id, type, createdAt]
+
+    CreateChannelRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [direct, group, class]
+        participantIds:
+          type: array
+          items:
+            type: integer
+        classId:
+          type: integer
+      required: [type, participantIds]
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: integer
+        channelId:
+          type: integer
+        senderId:
+          type: integer
+        sender:
+          $ref: "#/components/schemas/User"
+        content:
+          type: string
+        type:
+          type: string
+          enum: [text, file, image, system]
+        fileUrl:
+          type: string
+        fileName:
+          type: string
+        createdAt:
+          type: string
+      required: [id, channelId, senderId, content, type, createdAt]
+
+    SendMessageRequest:
+      type: object
+      properties:
+        content:
+          type: string
+        type:
+          type: string
+          enum: [text, file, image]
+        fileUrl:
+          type: string
+        fileName:
+          type: string
+      required: [content]
+
+    Class:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        subjectId:
+          type: integer
+        subject:
+          $ref: "#/components/schemas/Subject"
+        teacherId:
+          type: integer
+        teacher:
+          $ref: "#/components/schemas/User"
+        students:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        schedule:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        status:
+          type: string
+          enum: [upcoming, ongoing, completed, cancelled]
+        meetingRoomId:
+          type: string
+        description:
+          type: string
+        channelId:
+          type: integer
+        createdAt:
+          type: string
+      required: [id, name, subjectId, teacherId, status, createdAt]
+
+    CreateClassRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        subjectId:
+          type: integer
+        studentIds:
+          type: array
+          items:
+            type: integer
+        schedule:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        description:
+          type: string
+      required: [name, subjectId, startTime, endTime]
+
+    Assignment:
+      type: object
+      properties:
+        id:
+          type: integer
+        classId:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        dueDate:
+          type: string
+        fileUrl:
+          type: string
+        status:
+          type: string
+          enum: [active, closed]
+        submissions:
+          type: integer
+        createdAt:
+          type: string
+      required: [id, classId, title, dueDate, status, createdAt]
+
+    CreateAssignmentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        dueDate:
+          type: string
+        fileUrl:
+          type: string
+      required: [title, dueDate]
+
+    Document:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        fileUrl:
+          type: string
+        fileType:
+          type: string
+        fileSize:
+          type: integer
+        classId:
+          type: integer
+        uploadedById:
+          type: integer
+        uploadedBy:
+          $ref: "#/components/schemas/User"
+        createdAt:
+          type: string
+      required: [id, title, fileUrl, uploadedById, createdAt]
+
+    CreateDocumentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        fileUrl:
+          type: string
+        fileType:
+          type: string
+        fileSize:
+          type: integer
+        classId:
+          type: integer
+      required: [title, fileUrl]
+
+    ScheduleItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        classId:
+          type: integer
+        class:
+          $ref: "#/components/schemas/Class"
+        date:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        status:
+          type: string
+      required: [id, classId, date, startTime, endTime]
+
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        type:
+          type: string
+          enum: [match_request, match_accepted, new_message, assignment, class_reminder, system]
+        title:
+          type: string
+        message:
+          type: string
+        isRead:
+          type: boolean
+        refId:
+          type: integer
+        refType:
+          type: string
+        createdAt:
+          type: string
+      required: [id, userId, type, title, message, isRead, createdAt]
+
+    DashboardStats:
+      type: object
+      properties:
+        totalClasses:
+          type: integer
+        activeMatches:
+          type: integer
+        totalMessages:
+          type: integer
+        totalDocuments:
+          type: integer
+        upcomingClasses:
+          type: integer
+        pendingAssignments:
+          type: integer
+        totalStudents:
+          type: integer
+        totalTeachers:
+          type: integer
+        rating:
+          type: number
+      required: [totalClasses, activeMatches, totalMessages, totalDocuments]
+
+    ActivityItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        userId:
+          type: integer
+        user:
+          $ref: "#/components/schemas/User"
+        createdAt:
+          type: string
+      required: [id, type, title, createdAt]
