@@ -1,5 +1,7 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { User, useGetMe, useLogin, useLogout, LoginRequest } from "@workspace/api-client-react";
+import { createContext, useContext, useState, ReactNode } from "react";
+import { User, useGetMe, useLogin, useLogout, LoginRequest, setAuthTokenGetter } from "@workspace/api-client-react";
+
+setAuthTokenGetter(() => localStorage.getItem("token"));
 
 interface AuthContextType {
   user: User | null;
@@ -13,7 +15,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(localStorage.getItem("token"));
-  
+
   const { data: user, isLoading, refetch } = useGetMe({
     query: {
       enabled: !!token,

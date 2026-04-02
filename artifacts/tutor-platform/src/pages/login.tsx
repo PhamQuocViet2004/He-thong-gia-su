@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { GraduationCap } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -6,23 +7,25 @@ import { useToast } from "@/hooks/use-toast";
 export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
   const { toast } = useToast();
+  const [, navigate] = useLocation();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsLoading(true);
     try {
       await login({ username, password });
-      toast({
-        title: "Thành công",
-        description: "Đăng nhập thành công!",
-      });
+      navigate("/");
     } catch (error) {
       toast({
         variant: "destructive",
-        title: "Lỗi",
-        description: "Sai tài khoản hoặc mật khẩu!",
+        title: "Đăng nhập thất bại",
+        description: "Sai tên đăng nhập hoặc mật khẩu!",
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -49,32 +52,33 @@ export default function Login() {
           <form onSubmit={handleSubmit}>
             <div className="mb-4">
               <label className="block text-sm font-semibold mb-2 text-gray-700">Tên đăng nhập</label>
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border bg-gray-50 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" 
-                required 
+                className="w-full px-4 py-3 rounded-xl border bg-gray-50 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
+                required
                 data-testid="input-username"
               />
             </div>
             <div className="mb-6">
               <label className="block text-sm font-semibold mb-2 text-gray-700">Mật khẩu</label>
-              <input 
-                type="password" 
+              <input
+                type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border bg-gray-50 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" 
-                required 
+                className="w-full px-4 py-3 rounded-xl border bg-gray-50 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
+                required
                 data-testid="input-password"
               />
             </div>
-            <button 
-              type="submit" 
-              className="w-full bg-primary hover:bg-[#5b4eb8] text-white font-bold py-3 rounded-xl transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5"
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full bg-primary hover:bg-[#5b4eb8] text-white font-bold py-3 rounded-xl transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 disabled:opacity-70 disabled:cursor-not-allowed"
               data-testid="btn-login"
             >
-              Đăng nhập
+              {isLoading ? "Đang đăng nhập..." : "Đăng nhập"}
             </button>
           </form>
         </div>
