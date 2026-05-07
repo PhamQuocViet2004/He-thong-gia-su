@@ -721,6 +721,14 @@ components:
           type: string
         phone:
           type: string
+        dob:
+          type: string
+        occupation:
+          type: string
+        address:
+          type: string
+        specialization:
+          type: string
         avatarUrl:
           type: string
         rating:
@@ -749,6 +757,14 @@ components:
         bio:
           type: string
         phone:
+          type: string
+        dob:
+          type: string
+        occupation:
+          type: string
+        address:
+          type: string
+        specialization:
           type: string
 
     Subject:

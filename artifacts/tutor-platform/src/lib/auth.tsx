@@ -1,7 +1,8 @@
 import { createContext, useContext, useState, ReactNode } from "react";
 import { User, useGetMe, useLogin, useLogout, LoginRequest, setAuthTokenGetter } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
 
-setAuthTokenGetter(() => localStorage.getItem("token"));
+setAuthTokenGetter(() => sessionStorage.getItem("token"));
 
 interface AuthContextType {
   user: User | null;
@@ -14,7 +15,8 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(localStorage.getItem("token"));
+  const [token, setToken] = useState<string | null>(sessionStorage.getItem("token"));
+  const queryClient = useQueryClient();
 
   const { data: user, isLoading, refetch } = useGetMe({
     query: {
@@ -28,7 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (data: LoginRequest) => {
     const res = await loginMutation.mutateAsync({ data });
-    localStorage.setItem("token", res.token);
+    sessionStorage.setItem("token", res.token);
     setToken(res.token);
     await refetch();
   };
@@ -39,8 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       // Ignore errors on logout
     }
-    localStorage.removeItem("token");
+    sessionStorage.removeItem("token");
     setToken(null);
+    queryClient.clear();
   };
 
   return (

@@ -17,6 +17,10 @@ export interface User {
   subjects?: string[];
   bio?: string;
   phone?: string;
+  dob?: string;
+  occupation?: string;
+  address?: string;
+  specialization?: string;
   avatarUrl?: string;
   rating?: number;
   totalClasses?: number;

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { SocketProvider } from "@/lib/socket";
 
 import NotFound from "@/pages/not-found";
 import Login from "@/pages/login";
@@ -16,6 +17,7 @@ import Matches from "@/pages/matches";
 import Notifications from "@/pages/notifications";
 import Profile from "@/pages/profile";
 import Admin from "@/pages/admin";
+import Teachers from "@/pages/teachers";
 
 const queryClient = new QueryClient();
 
@@ -53,6 +55,7 @@ function Router() {
       <Route path="/matches" component={() => <ProtectedRoute component={Matches} />} />
       <Route path="/notifications" component={() => <ProtectedRoute component={Notifications} />} />
       <Route path="/profile" component={() => <ProtectedRoute component={Profile} />} />
+      <Route path="/teachers" component={() => <ProtectedRoute component={Teachers} />} />
       
       <Route path="/admin" component={() => <ProtectedRoute component={Admin} roleRequired="admin" />} />
 
@@ -65,12 +68,14 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <TooltipProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Router />
-          </WouterRouter>
-          <Toaster />
-        </TooltipProvider>
+        <SocketProvider>
+          <TooltipProvider>
+            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+              <Router />
+            </WouterRouter>
+            <Toaster />
+          </TooltipProvider>
+        </SocketProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

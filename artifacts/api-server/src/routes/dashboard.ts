@@ -81,7 +81,7 @@ router.get("/dashboard/recent-activity", async (req: Request, res: Response) => 
     description: n.message,
     userId: n.userId,
     user: formatUser(user),
-    createdAt: n.createdAt.toISOString(),
+    createdAt: n.createdAt.getTime(),
   }));
   
   // Add default activities if empty
@@ -93,7 +93,7 @@ router.get("/dashboard/recent-activity", async (req: Request, res: Response) => 
       description: "Nền tảng học tập và kết nối gia sư trực tuyến",
       userId: user.id,
       user: formatUser(user),
-      createdAt: new Date().toISOString(),
+      createdAt: new Date().getTime(),
     });
   }
   
@@ -135,13 +135,13 @@ router.get("/dashboard/upcoming-classes", async (req: Request, res: Response) =>
       teacher: teacher ? formatUser(teacher) : null,
       students: [],
       schedule: cls.schedule,
-      startTime: cls.startTime?.toISOString(),
-      endTime: cls.endTime?.toISOString(),
+      startTime: cls.startTime?.getTime(),
+      endTime: cls.endTime?.getTime(),
       status: cls.status,
       meetingRoomId: cls.meetingRoomId,
       description: cls.description,
       channelId: cls.channelId,
-      createdAt: cls.createdAt.toISOString(),
+      createdAt: cls.createdAt.getTime(),
     };
   }));
   

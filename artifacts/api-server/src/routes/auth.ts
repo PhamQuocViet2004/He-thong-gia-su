@@ -7,13 +7,35 @@ import {
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { randomBytes } from "crypto";
+import bcrypt from "bcrypt";
 
 const router: IRouter = Router();
 
-function hashPassword(password: string): string {
-  // Simple hash for demo - in production use bcrypt
-  return Buffer.from(password + "arcaea_salt").toString("base64");
+const BCRYPT_ROUNDS = 10;
+
+/**
+ * Hash a password using bcrypt (one-way, cannot be reversed).
+ * Used for new registrations and password resets.
+ */
+export function hashPassword(password: string): string {
+  return bcrypt.hashSync(password, BCRYPT_ROUNDS);
 }
+
+/**
+ * Verify a plaintext password against a stored bcrypt hash.
+ */
+export function verifyPassword(password: string, hash: string): boolean {
+  // Legacy Base64 support during migration period
+  const legacyHash = Buffer.from(password + "arcaea_salt").toString("base64");
+  if (hash === legacyHash) return true;
+  // Bcrypt verification
+  try {
+    return bcrypt.compareSync(password, hash);
+  } catch {
+    return false;
+  }
+}
+
 
 function formatUser(user: typeof usersTable.$inferSelect) {
   return {
@@ -22,14 +44,23 @@ function formatUser(user: typeof usersTable.$inferSelect) {
     fullName: user.fullName,
     email: user.email,
     role: user.role,
+    title: user.title,
     grade: user.grade,
     subjects: user.subjects || [],
     bio: user.bio,
     phone: user.phone,
+    dob: user.dob,
+    occupation: user.occupation,
+    address: user.address,
+    experience: user.experience,
+    specialization: user.specialization,
     avatarUrl: user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.fullName)}&background=6C5DD3&color=fff`,
     rating: user.rating || 0,
     totalClasses: user.totalClasses || 0,
     isOnline: user.isOnline || false,
+    isVerified: user.isVerified || false,
+    parentId: user.parentId,
+    status: user.status || "active",
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -47,7 +78,8 @@ export async function getAuthUser(req: Request): Promise<typeof usersTable.$infe
   const session = sessions[0];
   if (new Date() > session.expiresAt) return null;
   const users = await db.select().from(usersTable).where(eq(usersTable.id, session.userId)).limit(1);
-  return users[0] || null;
+  if (!users.length || users[0].status === "locked") return null;
+  return users[0];
 }
 
 router.post("/auth/login", async (req: Request, res: Response) => {
@@ -56,8 +88,13 @@ router.post("/auth/login", async (req: Request, res: Response) => {
   
   const users = await db.select().from(usersTable).where(eq(usersTable.username, body.username)).limit(1);
   const user = users[0];
-  if (!user || user.password !== hashPassword(body.password)) {
-    res.status(401).json({ error: "Invalid credentials" });
+  if (!user || !verifyPassword(body.password, user.password)) {
+    res.status(401).json({ error: "Sai tên đăng nhập hoặc mật khẩu" });
+    return;
+  }
+  
+  if (user.status === "locked") {
+    res.status(403).json({ error: "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Admin." });
     return;
   }
   
@@ -77,7 +114,8 @@ router.post("/auth/register", async (req: Request, res: Response) => {
     password: z.string(),
     fullName: z.string(),
     email: z.string(),
-    role: z.enum(["student", "teacher", "admin"]).default("student"),
+    role: z.enum(["student", "tutor", "teacher", "parent", "admin"]).default("student"),
+    title: z.string().optional(),
     grade: z.string().optional(),
     subjects: z.array(z.string()).optional(),
     bio: z.string().optional(),
@@ -91,17 +129,19 @@ router.post("/auth/register", async (req: Request, res: Response) => {
     return;
   }
   
-  const [user] = await db.insert(usersTable).values({
+  const [{ insertId: userId }] = await db.insert(usersTable).values({
     username: body.username,
     password: hashPassword(body.password),
     fullName: body.fullName,
     email: body.email,
     role: body.role,
+    title: body.title,
     grade: body.grade,
     subjects: body.subjects || [],
     bio: body.bio,
     phone: body.phone,
-  }).returning();
+  });
+  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -128,5 +168,5 @@ router.post("/auth/logout", async (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-export { formatUser, hashPassword };
+export { formatUser };
 export default router;

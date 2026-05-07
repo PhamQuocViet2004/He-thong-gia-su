@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
+import { useState, useEffect } from "react";
 import { 
   Home, 
   Store, 
@@ -14,23 +15,65 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+interface BadgeCounts {
+  messages: number;
+  matches: number;
+  notifications: number;
+}
+
 export function Sidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
+  const [badges, setBadges] = useState<BadgeCounts>({ messages: 0, matches: 0, notifications: 0 });
+
+  useEffect(() => {
+    if (!user) return;
+    const fetchBadges = async () => {
+      try {
+        const token = sessionStorage.getItem("token");
+        const headers = { "Authorization": `Bearer ${token}` };
+
+        const [matchRes, notifRes] = await Promise.all([
+          fetch("/api/matches?status=pending", { headers }).then(r => r.ok ? r.json() : []),
+          fetch("/api/notifications?unread=true", { headers }).then(r => r.ok ? r.json() : []),
+        ]);
+
+        setBadges({
+          messages: 0,
+          matches: location === "/matches" ? 0 : Array.isArray(matchRes) ? matchRes.filter((m: any) => m.status === "pending" && !m.isSeen).length : 0,
+          notifications: location === "/notifications" ? 0 : Array.isArray(notifRes) ? notifRes.filter((n: any) => !n.isRead).length : 0,
+        });
+      } catch {}
+    };
+    fetchBadges();
+    const interval = setInterval(fetchBadges, 30000);
+    return () => clearInterval(interval);
+  }, [user, location]);
 
   const navItems = [
-    { href: "/", icon: Home, label: "Trang chủ" },
-    { href: "/marketplace", icon: Store, label: "Thị trường" },
-    { href: "/chat", icon: MessageSquare, label: "Tin nhắn" },
-    { href: "/classes", icon: BookOpen, label: "Lớp học" },
-    { href: "/schedule", icon: Calendar, label: "Lịch học" },
-    { href: "/matches", icon: Users, label: "Kết nối" },
-    { href: "/notifications", icon: Bell, label: "Thông báo" },
+    { href: "/", icon: Home, label: "Trang chủ", badge: 0 },
+    { href: "/marketplace", icon: Store, label: "Thị trường", badge: 0 },
+    { href: "/chat", icon: MessageSquare, label: "Tin nhắn", badge: badges.messages },
+    { href: "/classes", icon: BookOpen, label: "Lớp học", badge: 0 },
+    { href: "/schedule", icon: Calendar, label: "Lịch học", badge: 0 },
+    { href: "/matches", icon: Users, label: "Kết nối", badge: badges.matches },
+    { href: "/notifications", icon: Bell, label: "Thông báo", badge: badges.notifications },
+    { href: "/teachers", icon: GraduationCap, label: "Đội ngũ GV", badge: 0 },
   ];
 
-  if (user?.role === "admin") {
-    navItems.push({ href: "/admin", icon: ShieldCheck, label: "Quản trị" });
+  if ((user?.role as any) === "admin") {
+    navItems.push({ href: "/admin", icon: ShieldCheck, label: "Quản trị", badge: 0 });
   }
+
+  const getRoleLabel = (role: string | undefined) => {
+    switch (role) {
+      case "admin": return "Quản trị viên";
+      case "teacher": return "Giáo viên";
+      case "tutor": return "Sinh viên";
+      case "parent": return "Phụ huynh";
+      default: return "Học sinh";
+    }
+  };
 
   return (
     <div className="w-64 bg-white border-r border-gray-100 flex flex-col shrink-0 transition-all h-full">
@@ -48,7 +91,7 @@ export function Sidebar() {
             <Link key={item.href} href={item.href} data-testid={`nav-${item.href.replace("/", "") || "home"}`}>
               <div
                 className={cn(
-                  "flex items-center gap-3 px-4 py-3 rounded-xl font-medium cursor-pointer transition-all",
+                  "flex items-center gap-3 px-4 py-3 rounded-xl font-medium cursor-pointer transition-all relative",
                   isActive 
                     ? "bg-primary text-white shadow-sm" 
                     : "text-gray-500 hover:bg-gray-50 hover:text-primary"
@@ -56,6 +99,14 @@ export function Sidebar() {
               >
                 <item.icon className="w-5 h-5" />
                 {item.label}
+                {item.badge > 0 && (
+                  <span className={cn(
+                    "ml-auto min-w-[20px] h-5 flex items-center justify-center rounded-full text-[10px] font-bold px-1.5",
+                    isActive ? "bg-white/25 text-white" : "bg-red-500 text-white"
+                  )}>
+                    {item.badge > 99 ? "99+" : item.badge}
+                  </span>
+                )}
               </div>
             </Link>
           );
@@ -72,7 +123,7 @@ export function Sidebar() {
             />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-bold text-gray-800 truncate">{user?.fullName}</p>
-              <p className="text-xs text-gray-500 truncate">{user?.role}</p>
+              <p className="text-xs text-gray-500 truncate">{getRoleLabel(user?.role as any)}</p>
             </div>
           </div>
         </Link>

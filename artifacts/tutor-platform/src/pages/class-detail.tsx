@@ -1,71 +1,110 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Layout } from "@/components/layout";
-import { useGetClass, useListAssignments, useCreateAssignment, useListDocuments, useCreateDocument, getListAssignmentsQueryKey, getListDocumentsQueryKey } from "@workspace/api-client-react";
+import { useGetClass } from "@workspace/api-client-react";
 import { useRoute } from "wouter";
 import { useAuth } from "@/lib/auth";
-import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { Video, FileText, FileBox, Plus, Download, Clock } from "lucide-react";
-import { format } from "date-fns";
+import { Video, CheckCircle2, Star, Trash2, Activity } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+
+// Import Refactored Tabs
+import { AssignmentTab } from "@/components/class-tabs/AssignmentTab";
+import { DocumentTab } from "@/components/class-tabs/DocumentTab";
+import { AttendanceTab } from "@/components/class-tabs/AttendanceTab";
 
 export default function ClassDetail() {
   const [, params] = useRoute("/classes/:id");
   const classId = Number(params?.id);
-  const [tab, setTab] = useState<"assignments" | "documents" | "meeting">("assignments");
+  const [tab, setTab] = useState<"overview" | "assignments" | "documents" | "attendance">("overview");
   
-  const { data: cls, isLoading } = useGetClass(classId, { query: { enabled: !!classId } });
-  const { data: assignments } = useListAssignments(classId, { query: { enabled: !!classId && tab === "assignments" } });
-  const { data: documents } = useListDocuments({ classId }, { query: { enabled: !!classId && tab === "documents" } });
-  
+  const { data: cls, isLoading } = useGetClass(classId, { enabled: !!classId } as any);
   const { user } = useAuth();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const createAssignment = useCreateAssignment();
-  const createDocument = useCreateDocument();
   
-  const [isAssignOpen, setIsAssignOpen] = useState(false);
-  const [isDocOpen, setIsDocOpen] = useState(false);
-
   const isTeacher = user?.id === cls?.teacherId;
 
-  const handleCreateAssignment = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [hasReviewed, setHasReviewed] = useState(false);
+
+  useEffect(() => {
+    if ((cls?.status as any) === "completed" && classId) {
+      fetch(`/api/reviews?classId=${classId}`)
+        .then(res => res.json())
+        .then(data => {
+          if (Array.isArray(data)) {
+            const reviewed = data.some(r => r.reviewerId === user?.id);
+            setHasReviewed(reviewed);
+          }
+        })
+        .catch(console.error);
+    }
+  }, [cls?.status, classId, user?.id]);
+
+  const handleUpdateStatus = async (status: string) => {
     try {
-      await createAssignment.mutateAsync({
-        data: {
-          classId,
-          title: formData.get("title") as string,
-          description: formData.get("description") as string,
-          dueDate: formData.get("dueDate") as string,
-        }
+      const res = await fetch(`/api/classes/${classId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${sessionStorage.getItem("token")}`
+        },
+        body: JSON.stringify({ status })
       });
-      toast({ title: "Thành công", description: "Đã giao bài tập" });
-      setIsAssignOpen(false);
-      queryClient.invalidateQueries({ queryKey: getListAssignmentsQueryKey(classId) });
-    } catch (error) {
-      toast({ variant: "destructive", title: "Lỗi", description: "Không thể tạo bài tập" });
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || "Lỗi cập nhật");
+      }
+      toast({ title: "Thành công", description: "Đã cập nhật trạng thái lớp học" });
+      window.location.reload();
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Lỗi", description: e.message });
     }
   };
 
-  const handleUploadDocument = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    const formData = new FormData(e.currentTarget);
+    if (!cls) return;
     try {
-      await createDocument.mutateAsync({
-        data: {
+      const revieweeId = isTeacher ? cls.students?.[0]?.id : cls.teacherId;
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${sessionStorage.getItem("token")}`
+        },
+        body: JSON.stringify({
           classId,
-          title: formData.get("title") as string,
-          fileUrl: formData.get("fileUrl") as string,
-          fileType: "pdf",
-        }
+          revieweeId,
+          rating,
+          comment: reviewComment
+        })
       });
-      toast({ title: "Thành công", description: "Đã tải lên tài liệu" });
-      setIsDocOpen(false);
-      queryClient.invalidateQueries({ queryKey: getListDocumentsQueryKey() });
-    } catch (error) {
-      toast({ variant: "destructive", title: "Lỗi", description: "Không thể tải lên" });
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || "Lỗi gửi đánh giá");
+      }
+      toast({ title: "Thành công", description: "Cảm ơn bạn đã đánh giá!" });
+      setIsReviewOpen(false);
+      window.location.reload();
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Lỗi", description: e.message });
+    }
+  };
+
+  const handleDeleteClass = async () => {
+    if (!confirm("CẢNH BÁO: Hành động này sẽ xóa vĩnh viễn lớp học cùng toàn bộ bài tập, tin nhắn và tài liệu. Bạn có chắc chắn?")) return;
+    try {
+      const res = await fetch(`/api/classes/${classId}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${sessionStorage.getItem("token")}` }
+      });
+      if (!res.ok) throw new Error("Lỗi xóa lớp học");
+      toast({ title: "Thành công", description: "Đã xóa lớp học" });
+      window.location.href = "/classes";
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Lỗi", description: e.message });
     }
   };
 
@@ -73,165 +112,162 @@ export default function ClassDetail() {
   if (!cls) return <Layout title="Không tìm thấy lớp học"><div /></Layout>;
 
   return (
-    <Layout title={cls.name} subtitle={`${cls.subject?.name} • GV: ${cls.teacher?.fullName}`}>
+    <Layout 
+      title={cls.name} 
+      subtitle={`${cls.subject?.name} • GV: ${cls.teacher?.fullName}`}
+      extra={isTeacher && cls.status === "completed" && (
+        <button 
+          onClick={handleDeleteClass}
+          className="text-red-500 hover:text-white hover:bg-red-500 p-2 rounded-lg transition-all border border-red-100 hover:border-red-500 flex items-center gap-2 font-bold text-xs"
+        >
+          <Trash2 className="w-4 h-4" /> Xóa lớp học
+        </button>
+      )}
+    >
       <div className="absolute inset-0 flex flex-col">
+        {/* Status Banner */}
+        {(cls.status as any) === "completion_requested" && (
+          <div className="bg-orange-50 border-b border-orange-100 p-4 px-8 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2 text-orange-800">
+              <CheckCircle2 className="w-5 h-5" />
+              <span className="font-medium">
+                {(cls as any).completionRequestedById === user?.id 
+                  ? "Bạn đã gửi yêu cầu hoàn thành khóa học. Đang chờ đối phương xác nhận." 
+                  : "Đối phương đã gửi yêu cầu hoàn thành khóa học. Bạn có đồng ý?"}
+              </span>
+            </div>
+            {(cls as any).completionRequestedById !== user?.id && (
+              <button 
+                onClick={() => handleUpdateStatus("completed")}
+                className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg font-bold text-sm shadow-sm transition-colors"
+              >
+                Xác nhận Hoàn thành
+              </button>
+            )}
+          </div>
+        )}
+        
+        {(cls.status as any) === "completed" && (
+          <div className="bg-green-50 border-b border-green-100 p-4 px-8 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2 text-green-800">
+              <CheckCircle2 className="w-5 h-5" />
+              <span className="font-bold">Khóa học này đã hoàn thành!</span>
+            </div>
+            
+            {hasReviewed ? (
+              <span className="text-sm font-bold text-green-700 bg-green-100 px-3 py-1.5 rounded-lg flex items-center gap-2">
+                <Star className="w-4 h-4 fill-current" /> Đã đánh giá
+              </span>
+            ) : (
+              <Dialog open={isReviewOpen} onOpenChange={setIsReviewOpen}>
+                <DialogTrigger asChild>
+                  <button className="bg-yellow-400 hover:bg-yellow-500 text-yellow-900 px-4 py-2 rounded-lg font-bold text-sm shadow-sm transition-colors flex items-center gap-2">
+                    <Star className="w-4 h-4 fill-current" /> Viết đánh giá
+                  </button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader><DialogTitle>Đánh giá khóa học</DialogTitle></DialogHeader>
+                  <form onSubmit={handleSubmitReview} className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Đánh giá (Số sao)</label>
+                      <div className="flex gap-2">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setRating(star)}
+                            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${rating >= star ? 'bg-yellow-400 text-white' : 'bg-gray-100 text-gray-400'}`}
+                          >
+                            <Star className="w-5 h-5 fill-current" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-1">Nhận xét của bạn</label>
+                      <textarea 
+                        value={reviewComment}
+                        onChange={(e) => setReviewComment(e.target.value)}
+                        className="w-full p-3 border rounded-xl h-24 bg-gray-50 focus:ring-2 focus:ring-primary outline-none" 
+                        placeholder="Chia sẻ trải nghiệm của bạn..."
+                        required 
+                      />
+                    </div>
+                    <button type="submit" className="w-full bg-primary hover:bg-[#5b4eb8] text-white py-3 rounded-xl font-bold transition-colors">
+                      Gửi đánh giá
+                    </button>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            )}
+          </div>
+        )}
+
         {/* Tabs */}
-        <div className="bg-white border-b border-gray-100 px-8 flex gap-8 shrink-0">
-          <button 
-            onClick={() => setTab("assignments")}
-            className={`py-4 font-bold border-b-2 transition-colors ${tab === "assignments" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
-          >
-            Bài tập
-          </button>
-          <button 
-            onClick={() => setTab("documents")}
-            className={`py-4 font-bold border-b-2 transition-colors ${tab === "documents" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
-          >
-            Tài liệu
-          </button>
-          <button 
-            onClick={() => setTab("meeting")}
-            className={`py-4 font-bold border-b-2 transition-colors ${tab === "meeting" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
-          >
-            Cuộc họp trực tuyến
-          </button>
+        <div className="bg-white border-b border-gray-100 px-8 flex items-center justify-between shrink-0">
+          <div className="flex gap-8">
+            <button 
+              onClick={() => setTab("overview")}
+              className={`py-4 font-bold border-b-2 transition-colors ${tab === "overview" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
+            >
+              Tổng quan
+            </button>
+            <button 
+              onClick={() => setTab("assignments")}
+              className={`py-4 font-bold border-b-2 transition-colors ${tab === "assignments" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
+            >
+              Bài tập
+            </button>
+            <button 
+              onClick={() => setTab("documents")}
+              className={`py-4 font-bold border-b-2 transition-colors ${tab === "documents" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
+            >
+              Tài liệu
+            </button>
+            <button 
+              onClick={() => setTab("attendance")}
+              className={`py-4 font-bold border-b-2 transition-colors ${tab === "attendance" ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800"}`}
+            >
+              Điểm danh
+            </button>
+          </div>
+          {cls.status === "upcoming" && (
+            <button 
+              onClick={() => handleUpdateStatus("completion_requested")}
+              className="text-sm font-bold text-gray-500 hover:text-orange-600 transition-colors border border-gray-200 hover:border-orange-200 px-4 py-2 rounded-lg"
+            >
+              Yêu cầu hoàn thành khóa học
+            </button>
+          )}
         </div>
 
         <div className="flex-1 p-8 overflow-y-auto">
-          {tab === "assignments" && (
-            <div>
-              <div className="flex justify-between items-center mb-6">
-                <h3 className="font-bold text-lg text-gray-800">Danh sách bài tập</h3>
-                {isTeacher && (
-                  <Dialog open={isAssignOpen} onOpenChange={setIsAssignOpen}>
-                    <DialogTrigger asChild>
-                      <button className="bg-primary text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-opacity-90 flex items-center gap-2">
-                        <Plus className="w-4 h-4" /> Giao bài
-                      </button>
-                    </DialogTrigger>
-                    <DialogContent>
-                      <DialogHeader><DialogTitle>Giao bài tập mới</DialogTitle></DialogHeader>
-                      <form onSubmit={handleCreateAssignment} className="space-y-4">
-                        <div>
-                          <label className="block text-sm font-medium mb-1">Tiêu đề</label>
-                          <input name="title" className="w-full p-2 border rounded-lg" required />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium mb-1">Mô tả</label>
-                          <textarea name="description" className="w-full p-2 border rounded-lg h-24" />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium mb-1">Hạn nộp</label>
-                          <input type="datetime-local" name="dueDate" className="w-full p-2 border rounded-lg" required />
-                        </div>
-                        <button type="submit" className="w-full bg-primary text-white py-2 rounded-lg font-bold">Lưu bài tập</button>
-                      </form>
-                    </DialogContent>
-                  </Dialog>
-                )}
-              </div>
-              <div className="space-y-4">
-                {assignments?.map(a => (
-                  <div key={a.id} className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-start gap-4">
-                    <div className="w-12 h-12 bg-orange-50 text-orange-500 rounded-xl flex items-center justify-center shrink-0">
-                      <FileText className="w-6 h-6" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-bold text-gray-800 text-lg">{a.title}</h4>
-                      <p className="text-sm text-gray-500 mt-1">{a.description}</p>
-                      <div className="flex items-center gap-4 mt-4">
-                        <span className="flex items-center gap-1 text-xs font-bold text-red-500 bg-red-50 px-2 py-1 rounded">
-                          <Clock className="w-3 h-3" /> Hạn nộp: {format(new Date(a.dueDate), "dd/MM/yyyy HH:mm")}
-                        </span>
-                        {isTeacher && <span className="text-xs font-bold text-gray-500">{a.submissions || 0} bài nộp</span>}
-                      </div>
-                    </div>
-                    {!isTeacher && (
-                      <button className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded-lg text-sm transition-colors">
-                        Nộp bài
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {!assignments?.length && <p className="text-gray-500 text-center py-10">Chưa có bài tập nào.</p>}
-              </div>
-            </div>
-          )}
+          {tab === "assignments" && <AssignmentTab classId={classId} isTeacher={isTeacher} user={user} />}
+          {tab === "documents" && <DocumentTab classId={classId} isTeacher={isTeacher} />}
+          {tab === "attendance" && <AttendanceTab classId={classId} isTeacher={isTeacher} students={cls?.students || []} />}
 
-          {tab === "documents" && (
-            <div>
-              <div className="flex justify-between items-center mb-6">
-                <h3 className="font-bold text-lg text-gray-800">Tài liệu học tập</h3>
-                {isTeacher && (
-                  <Dialog open={isDocOpen} onOpenChange={setIsDocOpen}>
-                    <DialogTrigger asChild>
-                      <button className="bg-primary text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-opacity-90 flex items-center gap-2">
-                        <Plus className="w-4 h-4" /> Tải lên
-                      </button>
-                    </DialogTrigger>
-                    <DialogContent>
-                      <DialogHeader><DialogTitle>Tải lên tài liệu</DialogTitle></DialogHeader>
-                      <form onSubmit={handleUploadDocument} className="space-y-4">
-                        <div>
-                          <label className="block text-sm font-medium mb-1">Tên tài liệu</label>
-                          <input name="title" className="w-full p-2 border rounded-lg" required />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium mb-1">URL (Tạm thời)</label>
-                          <input name="fileUrl" type="url" className="w-full p-2 border rounded-lg" required />
-                        </div>
-                        <button type="submit" className="w-full bg-primary text-white py-2 rounded-lg font-bold">Lưu tài liệu</button>
-                      </form>
-                    </DialogContent>
-                  </Dialog>
-                )}
-              </div>
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-                <table className="w-full text-left">
-                  <thead className="bg-gray-50 border-b border-gray-100">
-                    <tr><th className="p-4">Tên tài liệu</th><th className="p-4">Người tải lên</th><th className="p-4 text-right">Tải về</th></tr>
-                  </thead>
-                  <tbody>
-                    {documents?.map(d => (
-                      <tr key={d.id} className="border-b last:border-0 hover:bg-gray-50">
-                        <td className="p-4 flex items-center gap-3">
-                          <FileBox className="text-primary w-5 h-5" /> 
-                          <span className="font-medium text-gray-800">{d.title}</span>
-                        </td>
-                        <td className="p-4 text-sm text-gray-500">{d.uploadedBy?.fullName}</td>
-                        <td className="p-4 text-right">
-                          <a href={d.fileUrl} target="_blank" rel="noreferrer" className="text-primary hover:text-[#5b4eb8] p-2 inline-block">
-                            <Download className="w-5 h-5" />
-                          </a>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!documents?.length && <p className="text-gray-500 text-center py-6">Chưa có tài liệu.</p>}
-              </div>
-            </div>
-          )}
-
-          {tab === "meeting" && (
-            <div className="max-w-2xl mx-auto text-center mt-10">
-              <div className="w-24 h-24 bg-purple-100 text-primary rounded-full flex items-center justify-center mx-auto mb-6">
-                <Video className="w-12 h-12" />
-              </div>
-              <h3 className="font-bold text-2xl text-gray-800 mb-2">Phòng học trực tuyến</h3>
-              <p className="text-gray-500 mb-8">Tham gia vào phòng học trực tuyến qua video để bắt đầu buổi học cùng giáo viên và các bạn.</p>
-              {cls.meetingRoomId ? (
-                <a href={cls.meetingRoomId} target="_blank" rel="noreferrer">
-                  <button className="bg-primary text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-[#5b4eb8] transition-all shadow-lg shadow-primary/30 flex items-center justify-center gap-3 w-full sm:w-auto mx-auto">
-                    <Video className="w-5 h-5" />
-                    Tham gia cuộc họp ngay
-                  </button>
-                </a>
-              ) : (
-                <div className="bg-orange-50 text-orange-700 p-4 rounded-xl border border-orange-100">
-                  <p className="font-bold">Giáo viên chưa tạo liên kết phòng học.</p>
+          {tab === "overview" && (
+            <div className="max-w-4xl mx-auto space-y-8 mt-6 pb-20">
+              {/* Meeting Link Section */}
+              <div className="bg-gradient-to-r from-primary/10 to-blue-50 p-8 rounded-3xl border border-primary/20 flex flex-col md:flex-row items-center gap-8 shadow-sm">
+                <div className="w-20 h-20 bg-white text-primary rounded-2xl flex items-center justify-center shadow-sm">
+                  <Video className="w-10 h-10" />
                 </div>
-              )}
+                <div className="flex-1 text-center md:text-left">
+                  <h3 className="font-bold text-2xl text-gray-800 mb-2">Phòng học trực tuyến</h3>
+                  <p className="text-gray-500 text-sm mb-4">Kết nối qua video để bắt đầu buổi học.</p>
+                  {cls.meetingRoomId ? (
+                    <a href={cls.meetingRoomId.startsWith('http') ? cls.meetingRoomId : `https://${cls.meetingRoomId}`} target="_blank" rel="noreferrer">
+                      <button className="bg-primary text-white px-6 py-3 rounded-xl font-bold hover:bg-[#5b4eb8] transition-all shadow-lg shadow-primary/20 flex items-center gap-2 mx-auto md:mx-0">
+                        <Video className="w-5 h-5" /> Tham gia lớp ngay
+                      </button>
+                    </a>
+                  ) : (
+                    <p className="text-orange-600 font-medium italic">Giáo viên chưa thiết lập link phòng học.</p>
+                  )}
+                </div>
+              </div>
+
             </div>
           )}
         </div>

@@ -1,10 +1,12 @@
 import { Layout } from "@/components/layout";
+import { useEffect } from "react";
 import { useListMatches, useUpdateMatch, getListMatchesQueryKey } from "@workspace/api-client-react";
 import { useAuth } from "@/lib/auth";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { Check, X, Users } from "lucide-react";
+import { Check, X, Users, MessageCircle } from "lucide-react";
 import { format } from "date-fns";
+import { useLocation } from "wouter";
 
 export default function Matches() {
   const { data: matches, isLoading } = useListMatches();
@@ -12,6 +14,27 @@ export default function Matches() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const updateMatch = useUpdateMatch();
+  const [, setLocation] = useLocation();
+
+  useEffect(() => {
+    const markSeen = async () => {
+      try {
+        await fetch("/api/matches/mark-seen", {
+          method: "PATCH",
+          headers: { "Authorization": `Bearer ${sessionStorage.getItem("token")}` }
+        });
+      } catch (e) {}
+    };
+    markSeen();
+  }, []);
+
+  const pendingMatches = matches?.filter(m => m.status === "pending") || [];
+
+  // markSeen already handles isSeen updates when the component mounts.
+ 
+  const handleChat = (channelId: number) => {
+    setLocation(`/chat?channelId=${channelId}`);
+  };
 
   const handleUpdate = async (id: number, status: "accepted" | "declined") => {
     try {
@@ -76,8 +99,11 @@ export default function Matches() {
                     </div>
                   )}
                   {match.status === 'accepted' && (
-                    <button className="w-full md:w-auto bg-primary/10 text-primary px-4 py-2 rounded-xl font-bold">
-                      Nhắn tin
+                    <button 
+                      onClick={() => handleChat((match as any).channelId)}
+                      className="w-full md:w-auto bg-primary/10 text-primary px-4 py-2 rounded-xl font-bold hover:bg-primary hover:text-white transition-all flex items-center justify-center gap-2"
+                    >
+                      <MessageCircle className="w-4 h-4" /> Nhắn tin
                     </button>
                   )}
                 </div>

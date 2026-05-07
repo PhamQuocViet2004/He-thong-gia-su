@@ -6,9 +6,10 @@ interface LayoutProps {
   children: ReactNode;
   title: string;
   subtitle?: string;
+  extra?: ReactNode;
 }
 
-export function Layout({ children, title, subtitle }: LayoutProps) {
+export function Layout({ children, title, subtitle, extra }: LayoutProps) {
   const { user } = useAuth();
 
   return (
@@ -21,10 +22,14 @@ export function Layout({ children, title, subtitle }: LayoutProps) {
             {subtitle && <p className="text-sm text-gray-500">{subtitle}</p>}
           </div>
           <div className="flex items-center gap-4">
+            {extra && <div className="hidden md:block">{extra}</div>}
             <div className="text-right hidden sm:block">
               <div className="font-bold text-sm text-gray-800">{user?.fullName}</div>
               <div className="text-xs font-bold px-2 py-0.5 rounded-full inline-block bg-purple-100 text-purple-700 mt-1 uppercase">
-                {user?.role === "admin" ? "Giáo viên / Admin" : user?.role === "teacher" ? "Giáo viên" : "Học sinh"}
+                {(user?.role as any) === "admin" ? "Quản trị viên" : 
+                 (user?.role as any) === "teacher" ? "Giáo viên" : 
+                 (user?.role as any) === "tutor" ? "Sinh viên" :
+                 (user?.role as any) === "parent" ? "Phụ huynh" : "Học sinh"}
               </div>
             </div>
             <img 

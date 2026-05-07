@@ -20,6 +20,8 @@ export type RegisterRequestRole =
 export const RegisterRequestRole = {
   student: "student",
   teacher: "teacher",
+  tutor: "tutor",
+  parent: "parent",
   admin: "admin",
 } as const;
 
@@ -40,6 +42,8 @@ export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 export const UserRole = {
   student: "student",
   teacher: "teacher",
+  tutor: "tutor",
+  parent: "parent",
   admin: "admin",
 } as const;
 
@@ -53,6 +57,11 @@ export interface User {
   subjects?: string[];
   bio?: string;
   phone?: string;
+  dob?: string;
+  occupation?: string;
+  address?: string;
+  specialization?: string;
+  experience?: string;
   avatarUrl?: string;
   rating?: number;
   totalClasses?: number;
@@ -72,6 +81,12 @@ export interface UpdateUserRequest {
   subjects?: string[];
   bio?: string;
   phone?: string;
+  dob?: string;
+  occupation?: string;
+  address?: string;
+  specialization?: string;
+  experience?: string;
+  avatarUrl?: string;
 }
 
 export interface Subject {

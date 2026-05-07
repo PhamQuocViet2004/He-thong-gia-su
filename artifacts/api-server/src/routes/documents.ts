@@ -51,14 +51,16 @@ router.post("/documents", async (req: Request, res: Response) => {
   });
   
   const body = schema.parse(req.body);
-  const [doc] = await db.insert(documentsTable).values({
+  const [{ insertId: docId }] = await db.insert(documentsTable).values({
     title: body.title,
     fileUrl: body.fileUrl,
     fileType: body.fileType,
     fileSize: body.fileSize,
     classId: body.classId,
     uploadedById: user.id,
-  }).returning();
+  });
+  
+  const [doc] = await db.select().from(documentsTable).where(eq(documentsTable.id, docId)).limit(1);
   
   res.status(201).json({
     id: doc.id,

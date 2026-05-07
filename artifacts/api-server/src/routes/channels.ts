@@ -42,7 +42,7 @@ async function formatChannel(channel: any, currentUserId: number) {
       type: lastMsg.type,
       fileUrl: lastMsg.fileUrl,
       fileName: lastMsg.fileName,
-      createdAt: lastMsg.createdAt.toISOString(),
+      createdAt: lastMsg.createdAt.getTime(),
     };
   }
   
@@ -61,7 +61,7 @@ async function formatChannel(channel: any, currentUserId: number) {
     lastMessage,
     unreadCount: 0,
     classId: channel.classId,
-    createdAt: channel.createdAt.toISOString(),
+    createdAt: channel.createdAt.getTime(),
   };
 }
 
@@ -119,11 +119,13 @@ router.post("/channels", async (req: Request, res: Response) => {
     }
   }
   
-  const [channel] = await db.insert(channelsTable).values({
+  const [{ insertId: channelId }] = await db.insert(channelsTable).values({
     name: body.name,
     type: body.type,
     classId: body.classId,
-  }).returning();
+  });
+  
+  const [channel] = await db.select().from(channelsTable).where(eq(channelsTable.id, channelId)).limit(1);
   
   // Add current user + participants
   const allParticipantIds = [...new Set([user.id, ...body.participantIds])];
@@ -138,7 +140,7 @@ router.get("/channels/:id/messages", async (req: Request, res: Response) => {
   const user = await getAuthUser(req);
   if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
   
-  const channelId = parseInt(req.params.id);
+  const channelId = parseInt(req.params.id as string);
   
   const messages = await db.select()
     .from(messagesTable)
@@ -156,7 +158,7 @@ router.get("/channels/:id/messages", async (req: Request, res: Response) => {
       type: msg.type,
       fileUrl: msg.fileUrl,
       fileName: msg.fileName,
-      createdAt: msg.createdAt.toISOString(),
+      createdAt: msg.createdAt.getTime(),
     };
   }));
   
@@ -167,7 +169,7 @@ router.post("/channels/:id/messages", async (req: Request, res: Response) => {
   const user = await getAuthUser(req);
   if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
   
-  const channelId = parseInt(req.params.id);
+  const channelId = parseInt(req.params.id as string);
   const schema = z.object({
     content: z.string(),
     type: z.enum(["text", "file", "image"]).default("text"),
@@ -177,16 +179,18 @@ router.post("/channels/:id/messages", async (req: Request, res: Response) => {
   
   const body = schema.parse(req.body);
   
-  const [message] = await db.insert(messagesTable).values({
+  const [{ insertId: messageId }] = await db.insert(messagesTable).values({
     channelId,
     senderId: user.id,
     content: body.content,
     type: body.type,
     fileUrl: body.fileUrl,
     fileName: body.fileName,
-  }).returning();
+  });
+
+  const [message] = await db.select().from(messagesTable).where(eq(messagesTable.id, messageId)).limit(1);
   
-  res.status(201).json({
+  const responseMsg = {
     id: message.id,
     channelId: message.channelId,
     senderId: message.senderId,
@@ -195,8 +199,39 @@ router.post("/channels/:id/messages", async (req: Request, res: Response) => {
     type: message.type,
     fileUrl: message.fileUrl,
     fileName: message.fileName,
-    createdAt: message.createdAt.toISOString(),
-  });
+    createdAt: message.createdAt.getTime(),
+  };
+
+  // Emit socket event
+  const io = req.app.get("io");
+  if (io) {
+    io.to(`channel_${channelId}`).emit("new_message", responseMsg);
+  }
+
+  res.status(201).json(responseMsg);
+});
+
+router.delete("/messages/:id", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+  
+  const id = parseInt(req.params.id as string);
+  const [message] = await db.select().from(messagesTable).where(eq(messagesTable.id, id)).limit(1);
+  if (!message) { res.status(404).json({ error: "Message not found" }); return; }
+  
+  if (message.senderId !== user.id && user.role !== "admin") {
+    res.status(403).json({ error: "Bạn không có quyền xóa tin nhắn này" });
+    return;
+  }
+  
+  await db.delete(messagesTable).where(eq(messagesTable.id, id));
+  
+  const io = req.app.get("io");
+  if (io) {
+    io.to(`channel_${message.channelId}`).emit("message_deleted", { id, channelId: message.channelId });
+  }
+  
+  res.json({ ok: true });
 });
 
 export default router;
