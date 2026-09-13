@@ -1,13 +1,13 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { db } from "@workspace/db";
-import { postsTable, usersTable, subjectsTable, matchesTable } from "@workspace/db";
+import { postsTable, usersTable, subjectsTable, matchesTable, classesTable } from "@workspace/db";
 import { eq, and, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getAuthUser, formatUser } from "./auth";
 
 const router: IRouter = Router();
 
-function formatPost(post: any, user: any, subject: any) {
+function formatPost(post: any, user: any, subject: any, linkedClass?: any) {
   return {
     id: post.id,
     type: post.type,
@@ -25,6 +25,8 @@ function formatPost(post: any, user: any, subject: any) {
     status: post.status,
     location: post.location,
     learningMode: post.learningMode,
+    classId: post.classId ?? null,
+    class: linkedClass ?? null,
     createdAt: post.createdAt.toISOString(),
   };
 }
@@ -49,20 +51,28 @@ router.get("/posts", async (req: Request, res: Response) => {
   
   if (!posts.length) { res.json([]); return; }
 
-  // Batch fetch users and subjects in 2 queries instead of 2N queries
+  // Batch fetch users, subjects and classes
   const userIds = [...new Set(posts.map(p => p.userId))];
   const subjectIds = [...new Set(posts.map(p => p.subjectId))];
+  const classIds = [...new Set(posts.map(p => p.classId).filter((cid): cid is number => !!cid))];
 
-  const [allUsers, allSubjects] = await Promise.all([
+  const [allUsers, allSubjects, allClasses] = await Promise.all([
     db.select().from(usersTable).where(inArray(usersTable.id, userIds)),
     db.select().from(subjectsTable).where(inArray(subjectsTable.id, subjectIds)),
+    classIds.length ? db.select().from(classesTable).where(inArray(classesTable.id, classIds)) : Promise.resolve([]),
   ]);
 
   const userMap = new Map(allUsers.map(u => [u.id, u]));
   const subjectMap = new Map(allSubjects.map(s => [s.id, s]));
+  const classMap = new Map(allClasses.map(c => [c.id, { id: c.id, name: c.name, schedule: c.schedule, status: c.status }]));
 
   const result = posts.map(post =>
-    formatPost(post, userMap.get(post.userId), subjectMap.get(post.subjectId))
+    formatPost(
+      post,
+      userMap.get(post.userId),
+      subjectMap.get(post.subjectId),
+      post.classId ? classMap.get(post.classId) : null
+    )
   );
   
   res.json(result);
@@ -84,9 +94,30 @@ router.post("/posts", async (req: Request, res: Response) => {
     grade: z.string().optional(),
     location: z.string().optional(),
     learningMode: z.string().optional(),
+    classId: z.number().int().nullable().optional(), // Gắn lớp học có sẵn (chỉ cho loại "teach" của giáo viên)
   });
   
   const body = schema.parse(req.body);
+
+  // Validate classId: Only teach posts by teachers/tutors/admins can have classId
+  let resolvedClassId: number | null = null;
+  if (body.type === "teach" && body.classId) {
+    if (user.role === "student") {
+      res.status(403).json({ error: "Học sinh không thể tạo bài đăng dạy kèm hoặc liên kết lớp học" });
+      return;
+    }
+    const [cls] = await db.select().from(classesTable).where(eq(classesTable.id, body.classId)).limit(1);
+    if (!cls) {
+      res.status(404).json({ error: "Không tìm thấy lớp học được chọn" });
+      return;
+    }
+    if (cls.teacherId !== user.id && user.role !== "admin") {
+      res.status(403).json({ error: "Bạn chỉ có thể liên kết với lớp học do chính bạn giảng dạy" });
+      return;
+    }
+    resolvedClassId = cls.id;
+  }
+
   const [{ insertId: postId }] = await db.insert(postsTable).values({
     type: body.type,
     title: body.title,
@@ -100,12 +131,21 @@ router.post("/posts", async (req: Request, res: Response) => {
     grade: body.grade,
     location: body.location,
     learningMode: body.learningMode || "online",
+    classId: resolvedClassId,
     status: "active",
   });
   
   const [post] = await db.select().from(postsTable).where(eq(postsTable.id, postId)).limit(1);
+  const [postUser] = await db.select().from(usersTable).where(eq(usersTable.id, post.userId)).limit(1);
   const [subject] = await db.select().from(subjectsTable).where(eq(subjectsTable.id, post.subjectId)).limit(1);
-  const formattedPost = formatPost(post, user, subject);
+
+  let linkedClass = null;
+  if (post.classId) {
+    const [cls] = await db.select().from(classesTable).where(eq(classesTable.id, post.classId)).limit(1);
+    if (cls) linkedClass = { id: cls.id, name: cls.name, schedule: cls.schedule, status: cls.status };
+  }
+
+  const formattedPost = formatPost(post, postUser, subject, linkedClass);
 
   // Emit socket event for real-time marketplace
   const io = req.app.get("io");
@@ -127,10 +167,83 @@ router.get("/posts/:id", async (req: Request, res: Response) => {
   const [postUser] = await db.select().from(usersTable).where(eq(usersTable.id, post.userId)).limit(1);
   const [subject] = await db.select().from(subjectsTable).where(eq(subjectsTable.id, post.subjectId)).limit(1);
   
-  res.json(formatPost(post, postUser, subject));
+  let linkedClass = null;
+  if (post.classId) {
+    const [cls] = await db.select().from(classesTable).where(eq(classesTable.id, post.classId)).limit(1);
+    if (cls) linkedClass = { id: cls.id, name: cls.name, schedule: cls.schedule, status: cls.status };
+  }
+
+  res.json(formatPost(post, postUser, subject, linkedClass));
+});
+
+router.patch("/posts/:id", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+
+  const id = parseInt(req.params.id as string);
+  const [post] = await db.select().from(postsTable).where(eq(postsTable.id, id)).limit(1);
+  if (!post) { res.status(404).json({ error: "Post not found" }); return; }
+  if (post.userId !== user.id && user.role !== "admin") {
+    res.status(403).json({ error: "Forbidden" }); return;
+  }
+
+  const schema = z.object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    pricePerHour: z.number().optional(),
+    isNegotiable: z.boolean().optional(),
+    schedule: z.string().optional(),
+    grade: z.string().optional(),
+    location: z.string().optional(),
+    learningMode: z.string().optional(),
+    status: z.enum(["active", "closed"]).optional(),
+    classId: z.number().int().nullable().optional(),
+  });
+
+  const body = schema.parse(req.body);
+
+  // Validate classId:
+  // - If learn post or student user: do not allow linking class
+  // - If teach post and classId is a number: verify ownership
+  if (body.classId !== undefined) {
+    if (post.type !== "teach" || user.role === "student") {
+      body.classId = null;
+    } else if (body.classId !== null) {
+      const [cls] = await db.select().from(classesTable).where(eq(classesTable.id, body.classId)).limit(1);
+      if (!cls) {
+        res.status(404).json({ error: "Không tìm thấy lớp học được chọn" });
+        return;
+      }
+      if (cls.teacherId !== user.id && user.role !== "admin") {
+        res.status(403).json({ error: "Bạn chỉ có thể liên kết với lớp học do chính bạn giảng dạy" });
+        return;
+      }
+    }
+  }
+
+  await db.update(postsTable).set(body).where(eq(postsTable.id, id));
+
+  const [updated] = await db.select().from(postsTable).where(eq(postsTable.id, id)).limit(1);
+  const [postUser2] = await db.select().from(usersTable).where(eq(usersTable.id, updated.userId)).limit(1);
+  const [subject2] = await db.select().from(subjectsTable).where(eq(subjectsTable.id, updated.subjectId)).limit(1);
+
+  let linkedClass = null;
+  if (updated.classId) {
+    const [cls] = await db.select().from(classesTable).where(eq(classesTable.id, updated.classId)).limit(1);
+    if (cls) linkedClass = { id: cls.id, name: cls.name, schedule: cls.schedule, status: cls.status };
+  }
+
+  const formatted = formatPost(updated, postUser2, subject2, linkedClass);
+
+  // Emit socket event
+  const io = req.app.get("io");
+  if (io) io.emit("update_post", formatted);
+
+  res.json(formatted);
 });
 
 router.delete("/posts/:id", async (req: Request, res: Response) => {
+
   const user = await getAuthUser(req);
   if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
   

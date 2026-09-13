@@ -59,38 +59,107 @@ export default function Schedule() {
 
   const getProcessedItems = (item: any, dayIdx: number, session: SessionType) => {
     const rawSchedule = (item.class?.schedule || "");
-    const scheduleText = rawSchedule.toLowerCase();
-    const startTime = parseISO(item.startTime);
+    const scheduleText = rawSchedule.trim();
+    const startTime = item.startTime ? parseISO(item.startTime) : new Date();
     const day = days[dayIdx];
-    const isSunday = dayIdx === 6;
 
-    const dayKeyShort = `t${dayIdx + 2}`;
-    const dayKeyFull = `thứ${dayIdx + 2}`;
-    
-    // Nếu có mô tả nội dung lịch học
-    if (scheduleText.trim().length > 0) {
-      // Tách chuỗi theo buổi (Sáng/Chiều/Tối)
-      const parts = scheduleText.split(/(?=sáng|chiều|tối)/gi).map(p => p.trim()).filter(Boolean);
-      
-      return parts.filter(part => {
-        const pClean = part.replace(/\s+/g, "");
-        const matchesDay = isSunday 
-          ? (pClean.includes("cn") || pClean.includes("chủnhật"))
-          : (pClean.includes(dayKeyShort) || pClean.includes(dayKeyFull));
-        const matchesSession = pClean.includes(session);
-        return matchesDay && matchesSession;
-      }).map(part => {
-        // Chỉ lấy phần giờ giấc từ phần nhỏ này
-        const displayTime = part
-          .replace(/t[2-7]|thứ\s*[2-7]|chủ\s*nhật|cn|sáng|chiều|tối|và/gi, '')
-          .replace(/[\(\)]/g, '')
-          .trim();
-        
-        return { 
-          ...item, 
-          displayTime: displayTime || `${format(startTime, "HH:mm")} - ${format(parseISO(item.endTime), "HH:mm")}` 
-        };
-      });
+    if (scheduleText.length > 0) {
+      // 1. Tách chuỗi theo dấu chấm phẩy (;), xuống dòng (\n)
+      let segments = scheduleText.split(/[;\n]+/).map((s: string) => s.trim()).filter(Boolean);
+
+      // Nếu chỉ có 1 đoạn nhưng có nhiều mốc sáng/chiều/tối
+      if (segments.length === 1 && /(?=sáng|chiều|tối)/i.test(segments[0])) {
+        const parts = segments[0].split(/(?=sáng|chiều|tối)/gi).map((s: string) => s.trim()).filter(Boolean);
+        if (parts.length > 1) segments = parts;
+      }
+
+      // Tách tiếp nếu trong 1 đoạn có nhiều cặp thứ + giờ e.g. "T3 (14h-16h), T5 (18h-20h)"
+      const refinedSegments: string[] = [];
+      for (const seg of segments) {
+        const parenCount = (seg.match(/\([^)]+\)/g) || []).length;
+        if (parenCount > 1) {
+          const sub = seg.split(/,\s*(?=(?:thứ\s*[2-7]|t[2-7]|chủ\s*nhật|cn)\b)/gi).map((s: string) => s.trim()).filter(Boolean);
+          refinedSegments.push(...sub);
+        } else {
+          refinedSegments.push(seg);
+        }
+      }
+
+      const matchingItems: any[] = [];
+
+      for (const segment of refinedSegments) {
+        const cleanSeg = segment.toLowerCase().replace(/\s+/g, ' ');
+
+        // Tìm các thứ trong đoạn này
+        const matchedDays = new Set<number>();
+        if (/\b(?:cn|chủ\s*nhật|chu\s*nhat)\b/i.test(cleanSeg)) {
+          matchedDays.add(6); // Chủ nhật
+        }
+        const dayMatches = cleanSeg.matchAll(/(?:thứ|thu|t)\s*([2-7])/gi);
+        for (const m of dayMatches) {
+          matchedDays.add(parseInt(m[1]) - 2);
+        }
+        if (matchedDays.size > 0) {
+          const extraDays = cleanSeg.matchAll(/,\s*([2-7])\b/g);
+          for (const m of extraDays) {
+            matchedDays.add(parseInt(m[1]) - 2);
+          }
+        }
+
+        // Nếu ngày hiện tại (dayIdx) không có trong đoạn này, bỏ qua
+        if (!matchedDays.has(dayIdx)) continue;
+
+        // Trích xuất khung giờ hiển thị e.g. "14h-16h", "14:00 - 16:00"
+        let displayTime = '';
+        const parenMatch = segment.match(/\(([^)]+)\)/);
+        if (parenMatch) {
+          displayTime = parenMatch[1].trim();
+        } else {
+          const timeMatch = segment.match(/(\d{1,2}(?:[h:]\d{0,2})?\s*-\s*\d{1,2}(?:[h:]\d{0,2})?)/i);
+          if (timeMatch) {
+            displayTime = timeMatch[1].trim();
+          } else {
+            displayTime = segment
+              .replace(/t[2-7]|thứ\s*[2-7]|chủ\s*nhật|cn|sáng|chiều|tối|và/gi, '')
+              .replace(/[\(\)]/g, '')
+              .trim();
+          }
+        }
+
+        // Xác định buổi: sáng / chiều / tối
+        let itemSession: SessionType | null = null;
+        if (/\bsáng\b/i.test(cleanSeg)) itemSession = 'sáng';
+        else if (/\bchiều\b|\bchieu\b/i.test(cleanSeg)) itemSession = 'chiều';
+        else if (/\btối\b|\btoi\b/i.test(cleanSeg)) itemSession = 'tối';
+
+        // Nếu người dùng không ghi chữ "sáng/chiều/tối", tự động bóc tách từ số giờ (VD: 14h -> chiều, 18h -> tối)
+        if (!itemSession && displayTime) {
+          const hourMatch = displayTime.match(/^(\d{1,2})/);
+          if (hourMatch) {
+            const h = parseInt(hourMatch[1]);
+            if (h >= 4 && h < 12) itemSession = 'sáng';
+            else if (h >= 12 && h < 18) itemSession = 'chiều';
+            else if (h >= 18 || h < 4) itemSession = 'tối';
+            else if (h >= 1 && h <= 5) itemSession = 'chiều';
+          }
+        }
+
+        if (!itemSession) itemSession = 'sáng';
+
+        if (itemSession === session) {
+          matchingItems.push({
+            ...item,
+            displayTime:
+              displayTime ||
+              `${format(startTime, 'HH:mm')} - ${format(
+                item.endTime ? parseISO(item.endTime) : startTime,
+                'HH:mm'
+              )}`,
+          });
+        }
+      }
+
+      if (matchingItems.length > 0) return matchingItems;
     }
 
     // Fallback nếu không có mô tả (chỉ hiện đúng ngày start)
@@ -101,7 +170,7 @@ export default function Schedule() {
       else if (hour >= 18 || hour < 4) itemSession = "tối";
       
       if (itemSession === session) {
-        return [{ ...item, displayTime: `${format(startTime, "HH:mm")} - ${format(parseISO(item.endTime), "HH:mm")}` }];
+        return [{ ...item, displayTime: `${format(startTime, "HH:mm")} - ${format(item.endTime ? parseISO(item.endTime) : startTime, "HH:mm")}` }];
       }
     }
 

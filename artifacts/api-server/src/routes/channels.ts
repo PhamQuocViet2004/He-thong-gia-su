@@ -5,10 +5,12 @@ import {
   channelParticipantsTable,
   messagesTable,
   usersTable,
+  classesTable,
 } from "@workspace/db";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, gt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getAuthUser, formatUser } from "./auth";
+import { sendPushNotification } from "../lib/push";
 
 const router: IRouter = Router();
 
@@ -52,6 +54,22 @@ async function formatChannel(channel: any, currentUserId: number) {
     const other = participants.filter(p => p && p.id !== currentUserId)[0];
     name = other?.fullName || "Direct Message";
   }
+
+  // Calculate unread count for current user
+  const myParticipant = participantRows.find(p => p.userId === currentUserId);
+  const lastReadId = myParticipant?.lastReadMessageId || 0;
+
+  let unreadCount = 0;
+  if (lastMsg && lastMsg.id > lastReadId) {
+    const unreadResult = await db.select({ count: sql<number>`count(*)` })
+      .from(messagesTable)
+      .where(and(
+        eq(messagesTable.channelId, channel.id),
+        gt(messagesTable.id, lastReadId),
+        ne(messagesTable.senderId, currentUserId)
+      ));
+    unreadCount = Number(unreadResult[0]?.count || 0);
+  }
   
   return {
     id: channel.id,
@@ -59,7 +77,7 @@ async function formatChannel(channel: any, currentUserId: number) {
     type: channel.type,
     participants: participants.filter(Boolean),
     lastMessage,
-    unreadCount: 0,
+    unreadCount,
     classId: channel.classId,
     createdAt: channel.createdAt.getTime(),
   };
@@ -81,6 +99,17 @@ router.get("/channels", async (req: Request, res: Response) => {
   );
   
   res.json(channels.filter(Boolean));
+});
+
+router.get("/channels/:id", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+  
+  const channelId = parseInt(req.params.id as string);
+  const [channel] = await db.select().from(channelsTable).where(eq(channelsTable.id, channelId)).limit(1);
+  if (!channel) { res.status(404).json({ error: "Channel not found" }); return; }
+  
+  res.json(await formatChannel(channel, user.id));
 });
 
 router.post("/channels", async (req: Request, res: Response) => {
@@ -147,6 +176,17 @@ router.get("/channels/:id/messages", async (req: Request, res: Response) => {
     .where(eq(messagesTable.channelId, channelId))
     .orderBy(messagesTable.createdAt);
   
+  // Mark messages in this channel as read for current user
+  if (messages.length > 0) {
+    const lastMsgId = messages[messages.length - 1].id;
+    await db.update(channelParticipantsTable)
+      .set({ lastReadMessageId: lastMsgId })
+      .where(and(
+        eq(channelParticipantsTable.channelId, channelId),
+        eq(channelParticipantsTable.userId, user.id)
+      ));
+  }
+
   const result = await Promise.all(messages.map(async (msg) => {
     const [sender] = await db.select().from(usersTable).where(eq(usersTable.id, msg.senderId)).limit(1);
     return {
@@ -163,6 +203,26 @@ router.get("/channels/:id/messages", async (req: Request, res: Response) => {
   }));
   
   res.json(result);
+});
+
+router.post("/channels/:id/read", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+  
+  const channelId = parseInt(req.params.id as string);
+  const [maxMsg] = await db.select({ maxId: sql<number>`max(${messagesTable.id})` })
+    .from(messagesTable)
+    .where(eq(messagesTable.channelId, channelId));
+  
+  if (maxMsg && maxMsg.maxId) {
+    await db.update(channelParticipantsTable)
+      .set({ lastReadMessageId: maxMsg.maxId })
+      .where(and(
+        eq(channelParticipantsTable.channelId, channelId),
+        eq(channelParticipantsTable.userId, user.id)
+      ));
+  }
+  res.json({ ok: true });
 });
 
 router.post("/channels/:id/messages", async (req: Request, res: Response) => {
@@ -188,6 +248,14 @@ router.post("/channels/:id/messages", async (req: Request, res: Response) => {
     fileName: body.fileName,
   });
 
+  // Update sender's lastReadMessageId to their new message
+  await db.update(channelParticipantsTable)
+    .set({ lastReadMessageId: messageId })
+    .where(and(
+      eq(channelParticipantsTable.channelId, channelId),
+      eq(channelParticipantsTable.userId, user.id)
+    ));
+
   const [message] = await db.select().from(messagesTable).where(eq(messagesTable.id, messageId)).limit(1);
   
   const responseMsg = {
@@ -207,6 +275,26 @@ router.post("/channels/:id/messages", async (req: Request, res: Response) => {
   if (io) {
     io.to(`channel_${channelId}`).emit("new_message", responseMsg);
   }
+
+  // Push notification and user-room socket event to participants (except sender)
+  db.select()
+    .from(channelParticipantsTable)
+    .where(eq(channelParticipantsTable.channelId, channelId))
+    .then(participants => {
+      participants.forEach(p => {
+        if (p.userId !== user.id) {
+          if (io) {
+            io.to(`user_${p.userId}`).emit("new_message", responseMsg);
+          }
+          sendPushNotification({
+            userId: p.userId,
+            title: `Tin nhắn từ ${user.fullName}`,
+            body: body.type === "image" ? "📷 [Hình ảnh]" : body.type === "file" ? `📎 ${body.fileName || "Tệp"}` : body.content,
+            data: { channelId, refType: "chat" }
+          }).catch(() => {});
+        }
+      });
+    }).catch(() => {});
 
   res.status(201).json(responseMsg);
 });
@@ -230,6 +318,34 @@ router.delete("/messages/:id", async (req: Request, res: Response) => {
   if (io) {
     io.to(`channel_${message.channelId}`).emit("message_deleted", { id, channelId: message.channelId });
   }
+  
+  res.json({ ok: true });
+});
+
+router.delete("/channels/:id", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+  
+  const channelId = parseInt(req.params.id as string);
+  
+  const [participant] = await db.select()
+    .from(channelParticipantsTable)
+    .where(and(
+      eq(channelParticipantsTable.channelId, channelId),
+      eq(channelParticipantsTable.userId, user.id)
+    ))
+    .limit(1);
+    
+  if (!participant && user.role !== "admin") {
+    res.status(403).json({ error: "Bạn không có quyền xóa cuộc hội thoại này" });
+    return;
+  }
+  
+  // Clean up channel table data
+  await db.update(classesTable).set({ channelId: null }).where(eq(classesTable.channelId, channelId));
+  await db.delete(channelParticipantsTable).where(eq(channelParticipantsTable.channelId, channelId));
+  await db.delete(messagesTable).where(eq(messagesTable.channelId, channelId));
+  await db.delete(channelsTable).where(eq(channelsTable.id, channelId));
   
   res.json({ ok: true });
 });

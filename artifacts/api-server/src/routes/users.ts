@@ -9,6 +9,7 @@ import {
 import { eq, like, or, and, ne, sql, count, desc } from "drizzle-orm";
 import { z } from "zod";
 import { getAuthUser, formatUser, hashPassword } from "./auth";
+import { createAndSendNotification } from "../lib/push";
 
 const router: IRouter = Router();
 
@@ -240,6 +241,18 @@ router.get("/setup-admin", async (req: Request, res: Response) => {
   }
 });
 
+router.get("/users/parent", async (req: Request, res: Response) => {
+  const user = await getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
+  
+  if (!user.parentId) {
+    res.json(null);
+    return;
+  }
+  const [parent] = await db.select().from(usersTable).where(eq(usersTable.id, user.parentId)).limit(1);
+  res.json(parent ? formatUser(parent) : null);
+});
+
 router.get("/users/children", async (req: Request, res: Response) => {
   const user = await getAuthUser(req);
   if (!user) { res.status(401).json({ error: "Unauthorized" }); return; }
@@ -256,12 +269,13 @@ router.post("/users/link-child", async (req: Request, res: Response) => {
 
   const schema = z.object({ identifier: z.string().min(1, "Vui lòng nhập tên đăng nhập hoặc email của con") });
   const body = schema.parse(req.body);
+  const cleanIdentifier = body.identifier.trim().replace(/^@/, "");
 
   const [student] = await db.select().from(usersTable).where(
     and(
       or(
-        sql`LOWER(${usersTable.username}) = LOWER(${body.identifier})`, 
-        sql`LOWER(${usersTable.email}) = LOWER(${body.identifier})`
+        sql`LOWER(${usersTable.username}) = LOWER(${cleanIdentifier})`, 
+        sql`LOWER(${usersTable.email}) = LOWER(${cleanIdentifier})`
       ),
       or(eq(usersTable.role, "student"), eq(usersTable.role, "tutor"))
     )
@@ -271,8 +285,8 @@ router.post("/users/link-child", async (req: Request, res: Response) => {
     // Check if user exists at all but with different role
     const [anyUser] = await db.select().from(usersTable).where(
       or(
-        sql`LOWER(${usersTable.username}) = LOWER(${body.identifier})`, 
-        sql`LOWER(${usersTable.email}) = LOWER(${body.identifier})`
+        sql`LOWER(${usersTable.username}) = LOWER(${cleanIdentifier})`, 
+        sql`LOWER(${usersTable.email}) = LOWER(${cleanIdentifier})`
       )
     ).limit(1);
 
@@ -310,15 +324,23 @@ router.post("/users/link-child", async (req: Request, res: Response) => {
 
   const requestId = (insertedReq as any).insertId;
 
-  // Notify student with reference
-  await db.insert(notificationsTable).values({
+  // Notify student with reference in real-time
+  const io = req.app.get("io");
+  await createAndSendNotification({
+    io,
     userId: student.id,
-    type: "system",
-    title: "Yêu cầu kết nối phụ huynh",
+    type: "connection_request",
+    title: "Yêu cầu kết nối phụ huynh 👨‍👩‍👧",
     message: `Phụ huynh ${user.fullName} muốn kết nối với tài khoản của bạn.`,
     refId: requestId,
-    refType: "connection_request"
+    refType: "connection_request",
+    pushTitle: "Yêu cầu kết nối phụ huynh 👨‍👩‍👧",
+    pushBody: `Phụ huynh ${user.fullName} muốn kết nối với tài khoản của bạn.`,
   });
+
+  if (io) {
+    io.to(`user_${student.id}`).emit("connection_request_received", { requestId, parentId: user.id });
+  }
 
   res.json({ ok: true, message: `Đã gửi yêu cầu kết nối tới ${student.fullName}. Vui lòng chờ con bạn chấp nhận.` });
 });
@@ -374,13 +396,23 @@ router.post("/users/connection-requests/:id/:action", async (req: Request, res: 
     await db.update(parentChildRequestsTable).set({ status: "accepted" }).where(eq(parentChildRequestsTable.id, id));
     await db.update(usersTable).set({ parentId: request.parentId }).where(eq(usersTable.id, user.id));
     
-    // Notify parent
-    await db.insert(notificationsTable).values({
+    // Notify parent in real-time
+    const io = req.app.get("io");
+    await createAndSendNotification({
+      io,
       userId: request.parentId,
-      type: "system",
-      title: "Yêu cầu kết nối được chấp nhận",
+      type: "parent_connection",
+      title: "Kết nối thành công 🎉",
       message: `Con bạn (${user.fullName}) đã chấp nhận yêu cầu kết nối.`,
+      refId: user.id,
+      refType: "parent_connection",
+      pushTitle: "Kết nối thành công 🎉",
+      pushBody: `Con bạn (${user.fullName}) đã chấp nhận yêu cầu kết nối.`,
     });
+
+    if (io) {
+      io.to(`user_${request.parentId}`).emit("connection_request_accepted", { studentId: user.id });
+    }
 
     res.json({ ok: true, message: "Đã chấp nhận kết nối phụ huynh" });
   } else {
@@ -567,23 +599,50 @@ router.get("/users/:id", async (req: Request, res: Response) => {
   const targetUser = users[0];
   const formatted = formatUser(targetUser);
   
-  if (targetUser.role === "teacher" || targetUser.role === "tutor") {
-    const reviews = await db.select().from(reviewsTable).where(eq(reviewsTable.revieweeId, id));
-    const avgRating = reviews.length > 0 
-      ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
-      : ((targetUser.rating ?? 0).toFixed(1));
-      
-    const count = reviews.length === 0 && (targetUser.rating ?? 0) > 0 ? 1 : reviews.length;
+  // Lấy danh sách đánh giá nhận xét cho người dùng này
+  const reviews = await db.select().from(reviewsTable).where(eq(reviewsTable.revieweeId, id)).orderBy(desc(reviewsTable.createdAt));
+  const formattedReviews = await Promise.all(reviews.map(async (r) => {
+    const [reviewer] = await db.select().from(usersTable).where(eq(usersTable.id, r.reviewerId)).limit(1);
+    let className: string | undefined = undefined;
+    if (r.classId) {
+      const [c] = await db.select({ name: classesTable.name }).from(classesTable).where(eq(classesTable.id, r.classId)).limit(1);
+      className = c?.name;
+    }
+    return {
+      id: r.id,
+      rating: r.rating,
+      comment: r.comment,
+      createdAt: r.createdAt.toISOString(),
+      className,
+      reviewer: reviewer ? {
+        id: reviewer.id,
+        fullName: reviewer.fullName,
+        avatarUrl: reviewer.avatarUrl,
+        role: reviewer.role,
+      } : null,
+    };
+  }));
+
+  const avgRating = reviews.length > 0 
+    ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
+    : (targetUser.rating && targetUser.rating > 0 ? targetUser.rating.toFixed(1) : "0");
     
-    res.json({
-      ...formatted,
-      rating: Number(avgRating),
-      reviewCount: count
-    });
-    return;
+  let classesCount = 0;
+  if (targetUser.role === "teacher" || targetUser.role === "tutor") {
+    const clsList = await db.select({ id: classesTable.id }).from(classesTable).where(eq(classesTable.teacherId, id));
+    classesCount = clsList.length;
+  } else if (targetUser.role === "student") {
+    const enrolled = await db.select({ id: classStudentsTable.id }).from(classStudentsTable).where(eq(classStudentsTable.studentId, id));
+    classesCount = enrolled.length;
   }
-  
-  res.json(formatted);
+
+  res.json({
+    ...formatted,
+    rating: Number(avgRating),
+    reviewCount: reviews.length,
+    classesCount,
+    reviews: formattedReviews,
+  });
 });
 
 router.patch("/users/:id", async (req: Request, res: Response) => {
@@ -609,6 +668,7 @@ router.patch("/users/:id", async (req: Request, res: Response) => {
     experience: z.string().optional(),
     specialization: z.string().optional(),
     avatarUrl: z.string().optional(),
+    expoPushToken: z.string().optional(),
   });
   
   const body = schema.parse(req.body);
@@ -626,6 +686,7 @@ router.patch("/users/:id", async (req: Request, res: Response) => {
   if (body.experience !== undefined) updateData.experience = body.experience;
   if (body.specialization !== undefined) updateData.specialization = body.specialization;
   if (body.avatarUrl !== undefined) updateData.avatarUrl = body.avatarUrl;
+  if (body.expoPushToken !== undefined) updateData.expoPushToken = body.expoPushToken;
   
   await db.update(usersTable).set(updateData).where(eq(usersTable.id, id));
   const [updated] = await db.select().from(usersTable).where(eq(usersTable.id, id)).limit(1);

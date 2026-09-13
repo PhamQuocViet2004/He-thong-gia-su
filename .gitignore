@@ -35,3 +35,4 @@ scratch/
 temp/
 tmp/
 files.txt
+*.tsbuildinfo

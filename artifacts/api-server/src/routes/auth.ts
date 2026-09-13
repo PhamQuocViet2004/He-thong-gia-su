@@ -3,8 +3,10 @@ import { db } from "@workspace/db";
 import {
   usersTable,
   sessionsTable,
+  classesTable,
+  classStudentsTable,
 } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { randomBytes } from "crypto";
 import bcrypt from "bcrypt";
@@ -37,7 +39,29 @@ export function verifyPassword(password: string, hash: string): boolean {
 }
 
 
-function formatUser(user: typeof usersTable.$inferSelect) {
+export async function calculateUserTotalClasses(user: typeof usersTable.$inferSelect): Promise<number> {
+  try {
+    if (user.role === "teacher" || user.role === "tutor" || user.role === "admin") {
+      const cls = await db.select().from(classesTable).where(eq(classesTable.teacherId, user.id));
+      return cls.length;
+    } else if (user.role === "student") {
+      const enrolled = await db.select().from(classStudentsTable).where(eq(classStudentsTable.studentId, user.id));
+      return enrolled.length;
+    } else if (user.role === "parent") {
+      const myChildren = await db.select().from(usersTable).where(eq(usersTable.parentId, user.id));
+      if (myChildren.length > 0) {
+        const childIds = myChildren.map(c => c.id);
+        const childEnrolled = await db.select().from(classStudentsTable).where(inArray(classStudentsTable.studentId, childIds));
+        return new Set(childEnrolled.map(r => r.classId)).size;
+      }
+    }
+  } catch (e) {
+    console.error("Calculate totalClasses error:", e);
+  }
+  return user.totalClasses || 0;
+}
+
+function formatUser(user: typeof usersTable.$inferSelect, totalClassesOverride?: number) {
   return {
     id: user.id,
     username: user.username,
@@ -56,10 +80,11 @@ function formatUser(user: typeof usersTable.$inferSelect) {
     specialization: user.specialization,
     avatarUrl: user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.fullName)}&background=6C5DD3&color=fff`,
     rating: user.rating || 0,
-    totalClasses: user.totalClasses || 0,
+    totalClasses: totalClassesOverride !== undefined ? totalClassesOverride : (user.totalClasses || 0),
     isOnline: user.isOnline || false,
     isVerified: user.isVerified || false,
-    parentId: user.parentId,
+    parentId: user.parentId || null,
+    expoPushToken: user.expoPushToken || null,
     status: user.status || "active",
     createdAt: user.createdAt.toISOString(),
   };
@@ -105,7 +130,8 @@ router.post("/auth/login", async (req: Request, res: Response) => {
   // Set online
   await db.update(usersTable).set({ isOnline: true }).where(eq(usersTable.id, user.id));
   
-  res.json({ user: formatUser(user), token });
+  const totalClasses = await calculateUserTotalClasses(user);
+  res.json({ user: formatUser(user, totalClasses), token });
 });
 
 router.post("/auth/register", async (req: Request, res: Response) => {
@@ -156,7 +182,8 @@ router.get("/auth/me", async (req: Request, res: Response) => {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  res.json(formatUser(user));
+  const totalClasses = await calculateUserTotalClasses(user);
+  res.json(formatUser(user, totalClasses));
 });
 
 router.post("/auth/logout", async (req: Request, res: Response) => {

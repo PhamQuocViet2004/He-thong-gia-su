@@ -11,6 +11,7 @@ import documentsRouter from "./documents";
 import scheduleRouter from "./schedule";
 import notificationsRouter from "./notifications";
 import dashboardRouter from "./dashboard";
+import reviewsRouter from "./reviews";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(documentsRouter);
 router.use(scheduleRouter);
 router.use(notificationsRouter);
 router.use(dashboardRouter);
+router.use(reviewsRouter);
 
 export default router;

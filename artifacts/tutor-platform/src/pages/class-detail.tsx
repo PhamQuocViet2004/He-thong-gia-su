@@ -4,7 +4,7 @@ import { useGetClass } from "@workspace/api-client-react";
 import { useRoute } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
-import { Video, CheckCircle2, Star, Trash2, Activity } from "lucide-react";
+import { Video, CheckCircle2, Star, Trash2, Activity, Calendar } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 // Import Refactored Tabs
@@ -27,6 +27,12 @@ export default function ClassDetail() {
   const [rating, setRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
   const [hasReviewed, setHasReviewed] = useState(false);
+
+  // Schedule request state
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  const [newSchedule, setNewSchedule] = useState("");
+  const [scheduleReason, setScheduleReason] = useState("");
+  const [isSubmittingSchedule, setIsSubmittingSchedule] = useState(false);
 
   useEffect(() => {
     if ((cls?.status as any) === "completed" && classId) {
@@ -105,6 +111,40 @@ export default function ClassDetail() {
       window.location.href = "/classes";
     } catch (e: any) {
       toast({ variant: "destructive", title: "Lỗi", description: e.message });
+    }
+  };
+
+  const handleScheduleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSchedule.trim()) return;
+    setIsSubmittingSchedule(true);
+    try {
+      const res = await fetch(`/api/classes/${classId}/schedule-request`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${sessionStorage.getItem("token")}`,
+        },
+        body: JSON.stringify({
+          newSchedule: newSchedule.trim(),
+          reason: scheduleReason.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Lỗi gửi yêu cầu");
+      }
+      toast({
+        title: "Đã gửi yêu cầu đổi lịch 🎉",
+        description: "Yêu cầu đã được chuyển tới Quản trị viên để xét duyệt.",
+      });
+      setIsScheduleOpen(false);
+      setNewSchedule("");
+      setScheduleReason("");
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Lỗi", description: err.message });
+    } finally {
+      setIsSubmittingSchedule(false);
     }
   };
 
@@ -266,6 +306,82 @@ export default function ClassDetail() {
                     <p className="text-orange-600 font-medium italic">Giáo viên chưa thiết lập link phòng học.</p>
                   )}
                 </div>
+              </div>
+
+              {/* Class Schedule Section */}
+              <div className="bg-white p-6 rounded-3xl border border-gray-100 flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
+                <div className="flex items-center gap-4">
+                  <div className="w-14 h-14 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center shadow-sm">
+                    <Calendar className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-lg text-gray-800">Lịch học của lớp</h4>
+                    <p className="text-gray-600 font-medium">{cls.schedule || "Chưa xếp lịch học"}</p>
+                  </div>
+                </div>
+
+                {isTeacher && (
+                  <Dialog open={isScheduleOpen} onOpenChange={setIsScheduleOpen}>
+                    <DialogTrigger asChild>
+                      <button
+                        onClick={() => setNewSchedule(cls.schedule || "")}
+                        className="bg-purple-50 hover:bg-purple-100 text-purple-700 px-5 py-2.5 rounded-xl font-bold text-sm transition-colors flex items-center gap-2 border border-purple-200 shadow-sm"
+                      >
+                        <Calendar className="w-4 h-4" /> Đăng ký đổi lịch
+                      </button>
+                    </DialogTrigger>
+                    <DialogContent>
+                      <DialogHeader>
+                        <DialogTitle>Đăng ký đổi lịch học</DialogTitle>
+                      </DialogHeader>
+                      <form onSubmit={handleScheduleSubmit} className="space-y-4 mt-2">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Lịch học hiện tại của lớp
+                          </label>
+                          <input
+                            type="text"
+                            disabled
+                            value={cls.schedule || "Chưa xếp lịch"}
+                            className="w-full p-3 border rounded-xl bg-gray-100 text-gray-600 text-sm font-medium"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Lịch học mới đề xuất (*)
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="VD: Sáng thứ 4 (7:00 - 9:00); sáng thứ 6 (7:00 - 9:00)"
+                            value={newSchedule}
+                            onChange={(e) => setNewSchedule(e.target.value)}
+                            className="w-full p-3 border rounded-xl bg-gray-50 focus:ring-2 focus:ring-primary outline-none text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Lý do xin đổi lịch (gửi Quản trị viên)
+                          </label>
+                          <textarea
+                            rows={3}
+                            placeholder="VD: Trùng lịch thi trường của học sinh, điều chỉnh giờ học thuận tiện..."
+                            value={scheduleReason}
+                            onChange={(e) => setScheduleReason(e.target.value)}
+                            className="w-full p-3 border rounded-xl bg-gray-50 focus:ring-2 focus:ring-primary outline-none text-sm resize-none"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isSubmittingSchedule}
+                          className="w-full bg-primary hover:bg-[#5b4eb8] text-white py-3 rounded-xl font-bold transition-colors shadow-sm disabled:opacity-50"
+                        >
+                          {isSubmittingSchedule ? "Đang gửi..." : "Gửi yêu cầu đổi lịch tới Admin"}
+                        </button>
+                      </form>
+                    </DialogContent>
+                  </Dialog>
+                )}
               </div>
 
             </div>

@@ -105,19 +105,12 @@ export function AttendanceTab({ classId, isTeacher, students }: AttendanceTabPro
                       <X className="w-3.5 h-3.5" /> Vắng mặt
                     </button>
                     <button 
-                      onClick={() => setRecords(prev => ({ ...prev, [student.id]: "late" }))}
-                      className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 ${records[student.id] === "late" ? "bg-amber-500 text-white shadow-lg shadow-amber-100" : "bg-white text-gray-400 hover:bg-gray-100 border border-gray-100"}`}
+                      onClick={() => setRecords(prev => ({ ...prev, [student.id]: "excused" }))}
+                      className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all flex items-center gap-2 ${records[student.id] === "excused" ? "bg-blue-500 text-white shadow-lg shadow-blue-100" : "bg-white text-gray-400 hover:bg-gray-100 border border-gray-100"}`}
                     >
-                      <Clock className="w-3.5 h-3.5" /> Đi muộn
+                      <Clock className="w-3.5 h-3.5" /> Phép
                     </button>
                   </div>
-
-                  <input 
-                    placeholder="Ghi chú (nếu có)..."
-                    value={notes[student.id] || ""}
-                    onChange={(e) => setNotes(prev => ({ ...prev, [student.id]: e.target.value }))}
-                    className="flex-1 min-w-[200px] px-4 py-2.5 bg-white border border-gray-200 rounded-xl outline-none focus:border-primary text-sm font-medium transition-all"
-                  />
                 </div>
               ))}
             </div>
@@ -152,7 +145,6 @@ export function AttendanceTab({ classId, isTeacher, students }: AttendanceTabPro
                     <img src={row.student?.avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${row.student?.fullName}`} className="w-10 h-10 rounded-xl object-cover" alt="" />
                     <div>
                       <p className="font-bold text-gray-800 text-sm">{row.student?.fullName}</p>
-                      {row.note && <p className="text-xs text-gray-500 italic mt-0.5">"{row.note}"</p>}
                     </div>
                   </div>
                 </div>
@@ -160,9 +152,9 @@ export function AttendanceTab({ classId, isTeacher, students }: AttendanceTabPro
                 <div className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest ${
                   row.status === 'present' ? 'bg-green-100 text-green-600' :
                   row.status === 'absent' ? 'bg-red-100 text-red-600' :
-                  'bg-amber-100 text-amber-600'
+                  'bg-blue-100 text-blue-600'
                 }`}>
-                  {row.status === 'present' ? 'Có mặt' : row.status === 'absent' ? 'Vắng mặt' : 'Đi muộn'}
+                  {row.status === 'present' ? 'Có mặt' : row.status === 'absent' ? 'Vắng mặt' : 'Phép'}
                 </div>
               </div>
             ))}

@@ -1,4 +1,4 @@
-import { mysqlTable, varchar, int, boolean, timestamp, float, json, text, mysqlEnum, uniqueIndex, longtext } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, int, boolean, timestamp, float, json, text, mysqlEnum, uniqueIndex, longtext, type AnyMySqlColumn } from "drizzle-orm/mysql-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -25,8 +25,9 @@ export const usersTable = mysqlTable("users", {
   totalClasses: int("total_classes").default(0),
   isOnline: boolean("is_online").default(false),
   isVerified: boolean("is_verified").notNull().default(false), // KYC status (Tích xanh)
-  parentId: int("parent_id"), // Linked parent for students
+  parentId: int("parent_id").references((): AnyMySqlColumn => usersTable.id, { onDelete: "set null" }), // Linked parent for students
   status: varchar("status", { length: 20 }).notNull().default("active"), // active | locked
+  expoPushToken: varchar("expo_push_token", { length: 255 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -64,12 +65,26 @@ export const postsTable = mysqlTable("posts", {
   status: varchar("status", { length: 20 }).notNull().default("active"), // active | closed | matched
   location: varchar("location", { length: 255 }),
   learningMode: varchar("learning_mode", { length: 50 }).default("online"), // online | offline
+  classId: int("class_id").references((): AnyMySqlColumn => classesTable.id, { onDelete: "set null" }), // linked pre-existing class
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const insertPostSchema = createInsertSchema(postsTable).omit({ id: true, createdAt: true }) as any;
 export type InsertPost = z.infer<typeof insertPostSchema>;
 export type Post = typeof postsTable.$inferSelect;
+
+// Channels table (chat) - declared early so classesTable & matchesTable can reference it
+export const channelsTable = mysqlTable("channels", {
+  id: int("id").primaryKey().autoincrement(),
+  name: varchar("name", { length: 255 }),
+  type: varchar("type", { length: 50 }).notNull(), // direct | group | class
+  classId: int("class_id").references((): AnyMySqlColumn => classesTable.id, { onDelete: "set null" }), // linked to class
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertChannelSchema = createInsertSchema(channelsTable).omit({ id: true, createdAt: true }) as any;
+export type InsertChannel = z.infer<typeof insertChannelSchema>;
+export type Channel = typeof channelsTable.$inferSelect;
 
 // Matches table
 export const matchesTable = mysqlTable("matches", {
@@ -78,8 +93,8 @@ export const matchesTable = mysqlTable("matches", {
   studentId: int("student_id").notNull().references(() => usersTable.id),
   subjectId: int("subject_id").notNull().references(() => subjectsTable.id),
   postId: int("post_id").references(() => postsTable.id),
-  classId: int("class_id"), // Added to link to the created class
-  channelId: int("channel_id"), // Added to link to the chat channel
+  classId: int("class_id").references(() => classesTable.id, { onDelete: "set null" }), // linked to class
+  channelId: int("channel_id").references(() => channelsTable.id, { onDelete: "set null" }), // linked to chat channel
   status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | accepted | declined
   message: text("message"),
   isSeen: boolean("is_seen").default(false),
@@ -92,24 +107,12 @@ export const insertMatchSchema = createInsertSchema(matchesTable).omit({ id: tru
 export type InsertMatch = z.infer<typeof insertMatchSchema>;
 export type Match = typeof matchesTable.$inferSelect;
 
-// Channels table (chat)
-export const channelsTable = mysqlTable("channels", {
-  id: int("id").primaryKey().autoincrement(),
-  name: varchar("name", { length: 255 }),
-  type: varchar("type", { length: 50 }).notNull(), // direct | group | class
-  classId: int("class_id"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
-
-export const insertChannelSchema = createInsertSchema(channelsTable).omit({ id: true, createdAt: true }) as any;
-export type InsertChannel = z.infer<typeof insertChannelSchema>;
-export type Channel = typeof channelsTable.$inferSelect;
-
 // Channel participants
 export const channelParticipantsTable = mysqlTable("channel_participants", {
   id: int("id").primaryKey().autoincrement(),
   channelId: int("channel_id").notNull().references(() => channelsTable.id),
   userId: int("user_id").notNull().references(() => usersTable.id),
+  lastReadMessageId: int("last_read_message_id").default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
   unq: uniqueIndex("channel_user_unq").on(table.channelId, table.userId),
@@ -122,7 +125,7 @@ export const messagesTable = mysqlTable("messages", {
   senderId: int("sender_id").notNull().references(() => usersTable.id),
   content: text("content").notNull(),
   type: varchar("type", { length: 50 }).notNull().default("text"), // text | file | image | system
-  fileUrl: text("file_url"),
+  fileUrl: longtext("file_url"),
   fileName: varchar("file_name", { length: 255 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -144,7 +147,8 @@ export const classesTable = mysqlTable("classes", {
   completionRequestedById: int("completion_requested_by_id").references(() => usersTable.id, { onDelete: "set null" }),
   meetingRoomId: varchar("meeting_room_id", { length: 255 }),
   description: text("description"),
-  channelId: int("channel_id").references(() => channelsTable.id),
+  channelId: int("channel_id").references((): AnyMySqlColumn => channelsTable.id, { onDelete: "set null" }),
+  code: varchar("code", { length: 10 }).unique(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -207,7 +211,7 @@ export const documentsTable = mysqlTable("documents", {
   id: int("id").primaryKey().autoincrement(),
   title: varchar("title", { length: 255 }).notNull(),
   fileUrl: longtext("file_url").notNull(),
-  fileType: varchar("file_type", { length: 50 }),
+  fileType: varchar("file_type", { length: 255 }),
   fileSize: int("file_size"),
   classId: int("class_id").references(() => classesTable.id),
   uploadedById: int("uploaded_by_id").notNull().references(() => usersTable.id),
@@ -272,7 +276,7 @@ export const scheduleRequestsTable = mysqlTable("schedule_requests", {
   newSchedule: text("new_schedule").notNull(),
   reason: text("reason"),
   status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | approved | rejected
-  reviewedById: int("reviewed_by_id"),
+  reviewedById: int("reviewed_by_id").references(() => usersTable.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -295,3 +299,82 @@ export const attendanceTable = mysqlTable("attendance", {
   status: varchar("status", { length: 20 }).notNull(), // present | absent | late
   note: text("note"),
 });
+
+// Payments table - Theo dõi thanh toán học phí
+export const paymentsTable = mysqlTable("payments", {
+  id: int("id").primaryKey().autoincrement(),
+  classId: int("class_id").references(() => classesTable.id, { onDelete: "set null" }),
+  payerId: int("payer_id").notNull().references(() => usersTable.id), // học sinh / phụ huynh
+  receiverId: int("receiver_id").notNull().references(() => usersTable.id), // gia sư
+  amount: float("amount").notNull(), // số tiền (VNĐ)
+  currency: varchar("currency", { length: 10 }).notNull().default("VND"),
+  status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | completed | failed | refunded
+  method: varchar("method", { length: 50 }).default("cash"), // cash | bank_transfer | momo | zalopay
+  transactionId: varchar("transaction_id", { length: 255 }), // mã giao dịch từ cổng thanh toán
+  note: text("note"),
+  paidAt: timestamp("paid_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertPaymentSchema = createInsertSchema(paymentsTable).omit({ id: true, createdAt: true }) as any;
+export type InsertPayment = z.infer<typeof insertPaymentSchema>;
+export type Payment = typeof paymentsTable.$inferSelect;
+
+// Class completion confirmations - Xác nhận hoàn thành lớp từng học sinh
+export const classCompletionConfirmationsTable = mysqlTable("class_completion_confirmations", {
+  id: int("id").primaryKey().autoincrement(),
+  classId: int("class_id").notNull().references(() => classesTable.id, { onDelete: "cascade" }),
+  userId: int("user_id").notNull().references(() => usersTable.id), // teacher hoặc student
+  role: varchar("role", { length: 20 }).notNull(), // teacher | student
+  confirmed: boolean("confirmed").notNull().default(false),
+  confirmedAt: timestamp("confirmed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  unq: uniqueIndex("class_user_confirm_unq").on(table.classId, table.userId),
+}));
+
+export const insertClassCompletionConfirmationSchema = createInsertSchema(classCompletionConfirmationsTable).omit({ id: true, createdAt: true }) as any;
+export type InsertClassCompletionConfirmation = z.infer<typeof insertClassCompletionConfirmationSchema>;
+export type ClassCompletionConfirmation = typeof classCompletionConfirmationsTable.$inferSelect;
+
+// Reports table - Báo cáo vi phạm (Admin xét duyệt)
+export const reportsTable = mysqlTable("reports", {
+  id: int("id").primaryKey().autoincrement(),
+  reporterId: int("reporter_id").notNull().references(() => usersTable.id), // người báo cáo
+  targetId: int("target_id").notNull().references(() => usersTable.id), // người bị báo cáo
+  type: varchar("type", { length: 50 }).notNull(), // spam | fraud | harassment | inappropriate | other
+  reason: text("reason").notNull(),
+  evidence: longtext("evidence"), // URL ảnh/video bằng chứng (JSON array)
+  refId: int("ref_id"), // ID của class/post/message liên quan
+  refType: varchar("ref_type", { length: 50 }), // class | post | message | user
+  status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | reviewed | resolved | dismissed
+  adminNote: text("admin_note"), // ghi chú của admin khi xử lý
+  reviewedById: int("reviewed_by_id").references(() => usersTable.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertReportSchema = createInsertSchema(reportsTable).omit({ id: true, createdAt: true }) as any;
+export type InsertReport = z.infer<typeof insertReportSchema>;
+export type Report = typeof reportsTable.$inferSelect;
+
+// KYC Verifications - Xác minh danh tính gia sư (Admin duyệt tích xanh)
+export const kycVerificationsTable = mysqlTable("kyc_verifications", {
+  id: int("id").primaryKey().autoincrement(),
+  userId: int("user_id").notNull().references(() => usersTable.id, { onDelete: "cascade" }),
+  fullName: varchar("full_name", { length: 255 }).notNull(),
+  idNumber: varchar("id_number", { length: 50 }).notNull(), // Số CMND/CCCD
+  idFrontUrl: longtext("id_front_url").notNull(), // Ảnh mặt trước CMND
+  idBackUrl: longtext("id_back_url").notNull(), // Ảnh mặt sau CMND
+  selfieUrl: longtext("selfie_url"), // Ảnh selfie cầm CMND
+  degreeUrl: longtext("degree_url"), // Ảnh bằng cấp/chứng chỉ
+  status: varchar("status", { length: 20 }).notNull().default("pending"), // pending | approved | rejected
+  adminNote: text("admin_note"), // Lý do từ chối hoặc ghi chú
+  reviewedById: int("reviewed_by_id").references(() => usersTable.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertKycVerificationSchema = createInsertSchema(kycVerificationsTable).omit({ id: true, createdAt: true }) as any;
+export type InsertKycVerification = z.infer<typeof insertKycVerificationSchema>;
+export type KycVerification = typeof kycVerificationsTable.$inferSelect;

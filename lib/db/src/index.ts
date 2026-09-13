@@ -10,8 +10,9 @@ if (!process.env.DATABASE_URL) {
 
 export const connection = await mysql.createConnection({
   uri: process.env.DATABASE_URL,
-  timezone: "+07:00",
+  timezone: "Z",
 });
+await connection.query("SET time_zone = '+00:00'");
 export const db = drizzle(connection, { schema, mode: "default" });
 
 export * from "./schema";

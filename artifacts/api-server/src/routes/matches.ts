@@ -5,6 +5,8 @@ import { eq, or, and, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { getAuthUser, formatUser } from "./auth";
 import { randomUUID } from "crypto";
+import { sendPushNotification } from "../lib/push";
+import { generateUniqueClassCode } from "./classes";
 
 const router: IRouter = Router();
 
@@ -123,12 +125,12 @@ router.post("/matches", async (req: Request, res: Response) => {
   
   const [match] = await db.select().from(matchesTable).where(eq(matchesTable.id, matchId)).limit(1);
   
-  // Send notification to post owner
+  const msgText = `${user.fullName} muốn kết nối với bạn để học/dạy`;
   const [{ insertId: notifId }] = await db.insert(notificationsTable).values({
     userId: post.userId,
     type: "match_request",
     title: "Yêu cầu kết nối mới",
-    message: `${user.fullName} muốn kết nối với bạn để học/dạy`,
+    message: msgText,
     refId: match.id,
     refType: "match",
     isRead: false,
@@ -139,6 +141,13 @@ router.post("/matches", async (req: Request, res: Response) => {
     const [notif] = await db.select().from(notificationsTable).where(eq(notificationsTable.id, notifId)).limit(1);
     io.to(`user_${post.userId}`).emit("new_notification", notif);
   }
+  
+  sendPushNotification({
+    userId: post.userId,
+    title: "Yêu cầu kết nối mới 🤝",
+    body: msgText,
+    data: { refId: match.id, refType: "match" }
+  }).catch(() => {});
   
   res.status(201).json(await fetchAndFormatMatch(match));
 });
@@ -190,9 +199,18 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
         const [post] = await tx.select().from(postsTable).where(eq(postsTable.id, match.postId)).limit(1);
         if (post) {
           if (post.schedule) schedule = post.schedule;
-          
-          // GOM NHÓM: Nếu là bài đăng tìm học sinh, tìm xem đã có lớp nào từ bài đăng này chưa
-          if (post.type === "teach") {
+
+          // ƯU TIÊN 1: Bài đăng đã được giáo viên gắn vào lớp có sẵn → dùng lớp đó luôn
+          if (post.classId) {
+            const [linkedClass] = await tx.select().from(classesTable).where(eq(classesTable.id, post.classId)).limit(1);
+            if (linkedClass) {
+              classId = linkedClass.id;
+              channelId = linkedClass.channelId;
+            }
+          }
+
+          // ƯU TIÊN 2: Gom nhóm – nếu là bài teach và đã có học sinh khác được accepted trước
+          if (!classId && post.type === "teach") {
             const [existingMatch] = await tx.select().from(matchesTable).where(
               and(
                 eq(matchesTable.postId, match.postId),
@@ -209,7 +227,7 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
         }
       }
 
-      // Nếu không tìm thấy lớp cũ (hoặc không phải loại gom nhóm), tạo lớp mới
+      // Nếu vẫn không tìm thấy lớp → tạo lớp mới
       if (!classId || !channelId) {
         const [subject] = await tx.select().from(subjectsTable).where(eq(subjectsTable.id, match.subjectId)).limit(1);
         const className = `Lớp ${subject?.name || "Học"}`;
@@ -222,6 +240,7 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
         channelId = newChannelId;
 
         // Tạo Lớp mới
+        const classCode = await generateUniqueClassCode(tx);
         const [{ insertId: newClassId }] = await tx.insert(classesTable).values({
           name: className,
           subjectId: match.subjectId,
@@ -230,6 +249,7 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
           status: "upcoming",
           meetingRoomId: `meet-${randomUUID().slice(0, 8)}`,
           channelId: channelId,
+          code: classCode,
         });
         classId = newClassId;
 
@@ -258,11 +278,13 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
   
   // Thông báo cho người gửi yêu cầu
   const requesterId = match.teacherId === user.id ? match.studentId : match.teacherId;
+  const notifTitle = body.status === "accepted" ? "Yêu cầu được chấp nhận 🎉" : "Yêu cầu bị từ chối ❌";
+  const notifMsg = `${user.fullName} đã ${body.status === "accepted" ? "chấp nhận" : "từ chối"} yêu cầu kết nối của bạn`;
   const [{ insertId: notifId2 }] = await db.insert(notificationsTable).values({
     userId: requesterId,
     type: "match_accepted",
-    title: body.status === "accepted" ? "Yêu cầu được chấp nhận" : "Yêu cầu bị từ chối",
-    message: `${user.fullName} đã ${body.status === "accepted" ? "chấp nhận" : "từ chối"} yêu cầu kết nối của bạn`,
+    title: notifTitle,
+    message: notifMsg,
     refId: match.id,
     refType: "match",
     isRead: false,
@@ -273,6 +295,13 @@ router.patch("/matches/:id", async (req: Request, res: Response) => {
     const [notif2] = await db.select().from(notificationsTable).where(eq(notificationsTable.id, notifId2)).limit(1);
     io.to(`user_${requesterId}`).emit("new_notification", notif2);
   }
+
+  sendPushNotification({
+    userId: requesterId,
+    title: notifTitle,
+    body: notifMsg,
+    data: { refId: match.id, refType: "match" }
+  }).catch(() => {});
   
   res.json(await fetchAndFormatMatch(updated));
 });

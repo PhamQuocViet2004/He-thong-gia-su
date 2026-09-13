@@ -129,7 +129,7 @@ export function AssignmentTab({ classId, isTeacher, user }: AssignmentTabProps) 
         body: JSON.stringify({ grade: fd.get("grade"), feedback: fd.get("feedback"), status: "graded" })
       });
       if (!res.ok) throw new Error();
-      toast({ title: "Đã trả bài", description: "Sinh viên sẽ nhận được thông báo về điểm số." });
+      toast({ title: "Đã chấm điểm", description: "Học sinh sẽ nhận được thông báo về điểm số." });
       window.location.reload();
     } catch {
       toast({ variant: "destructive", title: "Lỗi", description: "Không thể lưu điểm" });
@@ -445,7 +445,7 @@ export function AssignmentTab({ classId, isTeacher, user }: AssignmentTabProps) 
                                             <label className="block text-sm font-bold text-gray-700 mb-1">Nhận xét riêng tư</label>
                                             <textarea name="feedback" defaultValue={sub.feedback || ""} className="w-full p-3 border rounded-xl h-24 focus:ring-2 focus:ring-primary outline-none" />
                                           </div>
-                                          <button type="submit" className="w-full bg-primary text-white py-3 rounded-xl font-bold shadow-lg shadow-primary/20 hover:bg-[#5b4eb8] transition-all">Trả bài</button>
+                                          <button type="submit" className="w-full bg-primary text-white py-3 rounded-xl font-bold shadow-lg shadow-primary/20 hover:bg-[#5b4eb8] transition-all">Lưu điểm</button>
                                         </form>
                                       </div>
                                     </DialogContent>
@@ -458,7 +458,7 @@ export function AssignmentTab({ classId, isTeacher, user }: AssignmentTabProps) 
                               <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-gray-900 text-lg">Bài tập của bạn</h3>
                                 <span className={`text-xs font-bold ${mySubmission ? "text-green-600" : "text-red-500"}`}>
-                                  {mySubmission ? (isGraded ? "Đã trả bài" : "Đã nộp") : "Chưa nộp"}
+                                  {mySubmission ? (isGraded ? "Đã chấm điểm" : "Đã nộp") : "Chưa nộp"}
                                 </span>
                               </div>
                               
